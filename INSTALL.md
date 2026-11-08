@@ -1,6 +1,6 @@
-# 安装说明 · batch38 / 20261026
+# 安装说明 · batch59 / 20261108
 
-[当前文件/哈希](docs/releases/batch38-20261026/ARTIFACTS.json) · [版本说明](docs/releases/batch38-20261026/README.md)
+[当前文件/哈希](docs/releases/batch59-20261108/ARTIFACTS.json) · [版本说明](docs/releases/batch59-20261108/README.md)
 
 本说明以维护者网盘成品目录为工作目录，该目录包含完整 ROM、配套镜像和本批 `MANIFEST.json`。
 GitHub 仓库根目录的 `MANIFEST.json` 是 batch14 历史资料，不能替代本批成品目录随附的清单。

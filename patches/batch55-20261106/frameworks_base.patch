@@ -1,0 +1,133 @@
+diff --git a/core/java/com/android/internal/policy/EdgeToEdgeCompatPolicy.java b/core/java/com/android/internal/policy/EdgeToEdgeCompatPolicy.java
+new file mode 100644
+index 000000000..6a77bd47f
+--- /dev/null
++++ b/core/java/com/android/internal/policy/EdgeToEdgeCompatPolicy.java
+@@ -0,0 +1,33 @@
++/*
++ * Copyright (C) 2026 The AviumUI diting maintainers
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.internal.policy;
++
++import android.content.pm.ApplicationInfo;
++import android.content.res.Resources;
++import com.android.internal.R;
++
++/** Device-curated, exact-version layout compatibility exceptions. */
++final class EdgeToEdgeCompatPolicy {
++    private EdgeToEdgeCompatPolicy() {}
++
++    static boolean requiresLegacyLayout(ApplicationInfo info, Resources resources) {
++        if (info == null || info.packageName == null || resources == null) return false;
++        String[] entries = resources.getStringArray(
++                R.array.config_edgeToEdgeCompatibilityOverrides);
++        for (String entry : entries) {
++            if (entry == null) continue;
++            int separator = entry.lastIndexOf(':');
++            if (separator <= 0 || separator == entry.length() - 1
++                    || !info.packageName.equals(entry.substring(0, separator))) continue;
++            try {
++                long versionCode = Long.parseLong(entry.substring(separator + 1));
++                if (versionCode >= 0 && versionCode == info.longVersionCode) return true;
++            } catch (NumberFormatException ignored) {
++                // A malformed device entry must not change another application's layout.
++            }
++        }
++        return false;
++    }
++}
+diff --git a/core/java/com/android/internal/policy/PhoneWindow.java b/core/java/com/android/internal/policy/PhoneWindow.java
+index 7cb7035f0..cb82057b5 100644
+--- a/core/java/com/android/internal/policy/PhoneWindow.java
++++ b/core/java/com/android/internal/policy/PhoneWindow.java
+@@ -490,8 +490,9 @@ public class PhoneWindow extends Window implements MenuBuilder.Callback {
+      */
+     public static boolean isOptingOutEdgeToEdgeEnforcement(ApplicationInfo info, boolean local,
+             TypedArray windowStyle) {
+-        return isOptOutEdgeToEdgeEnabled(info, local) && windowStyle.getBoolean(
+-                R.styleable.Window_windowOptOutEdgeToEdgeEnforcement, false /* default */);
++        return EdgeToEdgeCompatPolicy.requiresLegacyLayout(info, windowStyle.getResources())
++                || (isOptOutEdgeToEdgeEnabled(info, local) && windowStyle.getBoolean(
++                        R.styleable.Window_windowOptOutEdgeToEdgeEnforcement, false /* default */));
+ 
+     }
+ 
+diff --git a/core/res/res/values/config.xml b/core/res/res/values/config.xml
+index 4cd92bd11..af4c91155 100644
+--- a/core/res/res/values/config.xml
++++ b/core/res/res/values/config.xml
+@@ -7774,4 +7774,7 @@
+      
+      <!-- Default value for AVIUM_DISABLE_SENSOR_APPS -->
+      <string name="config_avium_disable_sensor_apps_default" translatable="false"></string>
++    <!-- Exact packageName:versionCode exceptions for clients with broken edge-to-edge layout.
++         Empty by default. Device overlays must restrict each exception to a reviewed app version. -->
++    <string-array name="config_edgeToEdgeCompatibilityOverrides" translatable="false" />
+ </resources>
+diff --git a/core/res/res/values/symbols.xml b/core/res/res/values/symbols.xml
+index daccdb16a..a2c0f431e 100644
+--- a/core/res/res/values/symbols.xml
++++ b/core/res/res/values/symbols.xml
+@@ -6389,4 +6389,5 @@
+ 
+     <java-symbol type="string" name="config_avium_hide_sysapp_notifs_default" />
+     <java-symbol type="string" name="config_avium_disable_sensor_apps_default" />
++  <java-symbol type="array" name="config_edgeToEdgeCompatibilityOverrides" />
+ </resources>
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java b/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
+index 95a98c700..b2f6dccd6 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
+@@ -1100,6 +1100,15 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+                 consumeMerge(info, startT, finishT, finishCallback);
+                 return;
+             } else if (mPendingFinishTransition != null) {
++                // A configuration/display change can deliver the exact mini
++                // task before the bookend. It has the same surface handoff and
++                // Core-root lifetime requirement as END_RECENTS below/above.
++                if (mFinishMiniWindowTask != null
++                        && isMiniWindowHandoff(info, mFinishMiniWindowTask.mToken)) {
++                    prependMiniWindowCleanup(startT, mFinishTransaction,
++                            mPendingFinishTransaction);
++                    mTransitions.deferRecentsCoreFinishUntilMiniStart(mTransition, startT);
++                }
+                 // This transition is interrupting a pending finish that was already sent, so
+                 // pre-empt the pending finish transition since the state has already changed
+                 // in the core
+diff --git a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+index eab6f5aba..522622c4d 100644
+--- a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
++++ b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+@@ -959,7 +959,11 @@ class TaskWindowSurfaceInfo {
+                 || animating || isMiniWindowPresentationAnimating()
+                 || (winConfig.isMiniExtWindowMode()
+                         && mTask.mTransitionController.isCollecting(mTask))
+-                || mTask.mTransitionController.isPlaying();
++                // An unrelated/ancestor display transition owns the parent, not
++                // this mini's local transform. Keep its coordinates in the new
++                // display basis while Shell rotates that parent; otherwise the
++                // old landscape position is clipped outside the portrait crop.
++                || hasPlayingTaskAnimationTarget(winConfig.isMiniExtWindowMode());
+         if (mMiniBufferSnapshot != null) {
+             mMiniBufferSnapshot.prepare(t, hasAnimationLeash || mIsDragging
+                     || mPendingDisplayPresentation != null);
+@@ -1552,6 +1556,18 @@ class TaskWindowSurfaceInfo {
+         }
+     }
+ 
++    private boolean hasPlayingTaskAnimationTarget(boolean miniWindow) {
++        // Keep legacy pinned-window ownership unchanged. A mini's parent Task
++        // can own the leash for nested activities; display-area transforms can
++        // change independently and do not own this task's local coordinates.
++        if (!miniWindow) return mTask.mTransitionController.isPlaying();
++        for (WindowContainer<?> parent = mTask; parent != null; parent = parent.getParent()) {
++            if (parent.asTask() != null
++                    && mTask.mTransitionController.isPlayingTarget(parent)) return true;
++        }
++        return false;
++    }
++
+     private boolean hasTaskSurfaceAnimationLeash() {
+         try {
+             if (mTask.mSurfaceAnimator != null) {

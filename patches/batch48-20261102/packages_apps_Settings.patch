@@ -1,0 +1,67 @@
+diff --git a/res/values-zh-rCN/mini_window_gesture_hint.xml b/res/values-zh-rCN/mini_window_gesture_hint.xml
+new file mode 100644
+index 0000000..b3c7d33
+--- /dev/null
++++ b/res/values-zh-rCN/mini_window_gesture_hint.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_gesture_hint_title">松手进入小窗提示</string>
++    <string-array name="mini_window_gesture_hint_entries"><item>显示</item><item>隐藏</item></string-array>
++    <string-array name="mini_window_gesture_hint_values"><item>1</item><item>0</item></string-array>
++</resources>
+diff --git a/res/values/mini_window_gesture_hint.xml b/res/values/mini_window_gesture_hint.xml
+new file mode 100644
+index 0000000..6dab9fa
+--- /dev/null
++++ b/res/values/mini_window_gesture_hint.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_gesture_hint_title">Release-to-enter mini-window hint</string>
++    <string-array name="mini_window_gesture_hint_entries"><item>Show</item><item>Hide</item></string-array>
++    <string-array name="mini_window_gesture_hint_values"><item>1</item><item>0</item></string-array>
++</resources>
+diff --git a/res/xml/mini_window_controls.xml b/res/xml/mini_window_controls.xml
+index b042dc8..2240f25 100644
+--- a/res/xml/mini_window_controls.xml
++++ b/res/xml/mini_window_controls.xml
+@@ -9,6 +9,12 @@
+         android:entryValues="@array/mini_window_outside_tap_values"
+         android:defaultValue="0" android:persistent="false"
+         settings:controller="com.android.settings.display.MiniWindowControlPreferenceController" />
++    <ListPreference android:key="avium_mini_gesture_hint"
++        android:title="@string/mini_window_gesture_hint_title"
++        android:entries="@array/mini_window_gesture_hint_entries"
++        android:entryValues="@array/mini_window_gesture_hint_values"
++        android:defaultValue="1" android:persistent="false"
++        settings:controller="com.android.settings.display.MiniWindowControlPreferenceController" />
+     <PreferenceCategory android:title="@string/mini_window_size_category">
+         <com.android.settings.display.MiniWindowPercentPreference
+             android:key="avium_mini_default_scale" android:title="@string/mini_window_default_scale"
+diff --git a/src/com/android/settings/display/MiniWindowControlPreferenceController.java b/src/com/android/settings/display/MiniWindowControlPreferenceController.java
+index be8b3e4..1a1223a 100644
+--- a/src/com/android/settings/display/MiniWindowControlPreferenceController.java
++++ b/src/com/android/settings/display/MiniWindowControlPreferenceController.java
+@@ -21,7 +21,8 @@ public class MiniWindowControlPreferenceController extends BasePreferenceControl
+     private boolean isCorner() { return PopUpSettingsHelper.MINI_RESIZE_CORNER.equals(getPreferenceKey()); }
+     private boolean isScale() { return PopUpSettingsHelper.MINI_DEFAULT_SCALE.equals(getPreferenceKey()); }
+     private int min() { return isScale() ? 70 : 0; }
+-    private int max() { return PopUpSettingsHelper.MINI_OUTSIDE_TAP.equals(getPreferenceKey())
++    private int max() { return (PopUpSettingsHelper.MINI_OUTSIDE_TAP.equals(getPreferenceKey())
++            || PopUpSettingsHelper.MINI_GESTURE_HINT.equals(getPreferenceKey()))
+             ? 1 : isCorner() ? 3 : isScale() ? 130 : 100; }
+     @Override public void displayPreference(PreferenceScreen screen) {
+         super.displayPreference(screen);
+@@ -32,7 +33,8 @@ public class MiniWindowControlPreferenceController extends BasePreferenceControl
+     }
+     @Override public void updateState(Preference preference) {
+         final int value = PopUpSettingsHelper.getControlValue(mContext, getPreferenceKey(),
+-                isCorner() ? 2 : isScale() ? 100 : 0, min(), max());
++                isCorner() ? 2 : isScale() ? 100
++                        : PopUpSettingsHelper.MINI_GESTURE_HINT.equals(getPreferenceKey()) ? 1 : 0, min(), max());
+         if (preference instanceof ListPreference) {
+             ((ListPreference) preference).setValue(Integer.toString(value));
+             ((ListPreference) preference).setSummaryProvider(ListPreference.SimpleSummaryProvider.getInstance());

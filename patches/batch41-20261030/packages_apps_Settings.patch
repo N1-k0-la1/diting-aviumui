@@ -1,0 +1,110 @@
+diff --git a/src/com/android/settings/display/FontStyleSettings.java b/src/com/android/settings/display/FontStyleSettings.java
+index 99f30aa..9b98616 100644
+--- a/src/com/android/settings/display/FontStyleSettings.java
++++ b/src/com/android/settings/display/FontStyleSettings.java
+@@ -3,24 +3,30 @@
+  */
+ package com.android.settings.display;
+ 
++import android.app.AlertDialog;
++import android.app.Dialog;
+ import android.app.settings.SettingsEnums;
+ import android.content.Context;
+ import android.content.res.Resources;
+ import android.database.ContentObserver;
+ import android.graphics.Typeface;
+ import android.graphics.drawable.Drawable;
++import android.os.Bundle;
+ import android.os.Handler;
++import android.os.PowerManager;
+ import android.os.Looper;
+ import android.provider.Settings;
+ import android.util.Log;
+ import android.widget.TextView;
+ import android.widget.Toast;
+ 
++import androidx.fragment.app.FragmentManager;
+ import androidx.preference.Preference;
+ import androidx.preference.PreferenceScreen;
+ import androidx.preference.PreferenceViewHolder;
+ 
+ import com.android.settings.R;
++import com.android.settings.core.instrumentation.InstrumentedDialogFragment;
+ import com.android.settings.search.BaseSearchIndexProvider;
+ import com.android.settings.widget.RadioButtonPickerFragment;
+ import com.android.settingslib.search.SearchIndexable;
+@@ -39,6 +45,9 @@ public class FontStyleSettings extends RadioButtonPickerFragment {
+     private boolean mCustomSelection;
+     private android.os.Bundle mImportedStatus;
+     private static final String TAG = "FontStyleSettings";
++    private static final String RESTART_DIALOG_TAG = "font_restart_dialog";
++    private static final String RESTART_DIALOG_PENDING = "font_restart_dialog_pending";
++    private boolean mRestartDialogPending;
+     private final ContentObserver mThemeObserver = new ContentObserver(
+             new Handler(Looper.getMainLooper())) {
+         @Override
+@@ -53,6 +62,19 @@ public class FontStyleSettings extends RadioButtonPickerFragment {
+     @Override
+     public int getMetricsCategory() { return SettingsEnums.DISPLAY; }
+ 
++    @Override
++    public void onCreate(Bundle savedInstanceState) {
++        super.onCreate(savedInstanceState);
++        mRestartDialogPending = savedInstanceState != null
++                && savedInstanceState.getBoolean(RESTART_DIALOG_PENDING);
++    }
++
++    @Override
++    public void onSaveInstanceState(Bundle outState) {
++        super.onSaveInstanceState(outState);
++        outState.putBoolean(RESTART_DIALOG_PENDING, mRestartDialogPending);
++    }
++
+     @Override
+     public void onResume() {
+         super.onResume();
+@@ -61,6 +83,7 @@ public class FontStyleSettings extends RadioButtonPickerFragment {
+                 Settings.Secure.getUriFor(Settings.Secure.THEME_CUSTOMIZATION_OVERLAY_PACKAGES),
+                 false, mThemeObserver, mUserId);
+         updateCheckedState(getDefaultKey());
++        if (mRestartDialogPending) showRestartDialog();
+     }
+ 
+     @Override
+@@ -235,10 +258,32 @@ public class FontStyleSettings extends RadioButtonPickerFragment {
+     }
+ 
+     private void showRestartDialog() {
+-        new android.app.AlertDialog.Builder(getContext()).setMessage(R.string.font_style_restart_note)
+-                .setNegativeButton(R.string.font_custom_later, null)
+-                .setPositiveButton(R.string.font_custom_restart, (dialog, which) ->
+-                        getContext().getSystemService(android.os.PowerManager.class).reboot(null)).show();
++        mRestartDialogPending = true;
++        if (!isAdded()) return;
++        final FragmentManager manager = getChildFragmentManager();
++        if (manager.isStateSaved()) return;
++        if (manager.findFragmentByTag(RESTART_DIALOG_TAG) == null) {
++            // Font overlays recreate this page. Register synchronously so the child
++            // dialog is saved/restored with it, rather than losing a raw Dialog.
++            new RestartDialogFragment().showNow(manager, RESTART_DIALOG_TAG);
++        }
++        mRestartDialogPending = false;
++    }
++
++    /** Public, argument-free fragment so configuration/process restoration can recreate it. */
++    public static class RestartDialogFragment extends InstrumentedDialogFragment {
++        @Override
++        public int getMetricsCategory() { return SettingsEnums.DISPLAY; }
++
++        @Override
++        public Dialog onCreateDialog(Bundle savedInstanceState) {
++            return new AlertDialog.Builder(requireContext())
++                    .setMessage(R.string.font_style_restart_note)
++                    .setNegativeButton(R.string.font_custom_later, null)
++                    .setPositiveButton(R.string.font_custom_restart, (dialog, which) ->
++                            requireContext().getSystemService(PowerManager.class).reboot(null))
++                    .create();
++        }
+     }
+ 
+     boolean isCustomFontSelected() {

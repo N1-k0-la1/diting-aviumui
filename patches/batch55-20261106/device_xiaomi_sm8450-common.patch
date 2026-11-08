@@ -1,0 +1,85 @@
+diff --git a/udfps/UdfpsHandler.cpp b/udfps/UdfpsHandler.cpp
+index f2b5a89..275a560 100644
+--- a/udfps/UdfpsHandler.cpp
++++ b/udfps/UdfpsHandler.cpp
+@@ -11,6 +11,8 @@
+ #include <android-base/properties.h>
+ #include <android-base/unique_fd.h>
+ 
++#include <cerrno>
++#include <cstdint>
+ #include <poll.h>
+ #include <sys/ioctl.h>
+ #include <fstream>
+@@ -41,34 +43,45 @@ using ::aidl::android::hardware::biometrics::fingerprint::AcquiredInfo;
+ 
+ namespace {
+ 
++// mi_disp_open gives each event client a 4096-byte queue. Do not allocate
++// from a header until its full size and a nonempty payload have been validated.
++static constexpr size_t kMaxDisplayEventSize = 4096;
++
++static bool readDisplayEventBytes(int fd, void* buffer, size_t length) {
++    auto* next = static_cast<uint8_t*>(buffer);
++    while (length > 0) {
++        ssize_t count = read(fd, next, length);
++        if (count < 0 && errno == EINTR) continue;
++        if (count <= 0) return false;
++        next += count;
++        length -= count;
++    }
++    return true;
++}
++
+ static std::shared_ptr<disp_event_resp> parseDispEvent(int fd) {
+-    disp_event header;
+-    ssize_t headerSize = read(fd, &header, sizeof(header));
+-    if (headerSize < sizeof(header)) {
+-        LOG(ERROR) << "unexpected display event header size: " << headerSize;
++    disp_event header{};
++    if (!readDisplayEventBytes(fd, &header, sizeof(header))) {
++        LOG(ERROR) << "failed to read complete display event header";
++        return nullptr;
++    }
++    if (header.length <= sizeof(disp_event_resp) || header.length > kMaxDisplayEventSize) {
++        LOG(ERROR) << "invalid display event length: " << header.length;
+         return nullptr;
+     }
+ 
+     std::shared_ptr<disp_event_resp> response(static_cast<disp_event_resp*>(malloc(header.length)),
+-                                              free);
++                                             free);
+     if (!response) {
+         LOG(ERROR) << "failed to allocate memory for display event response";
+         return nullptr;
+     }
+     response->base = header;
+-
+-    int dataLength = response->base.length - sizeof(response->base);
+-    if (dataLength < 0) {
+-        LOG(ERROR) << "invalid data length: " << response->base.length;
++    const size_t dataLength = header.length - sizeof(header);
++    if (!readDisplayEventBytes(fd, response->data, dataLength)) {
++        LOG(ERROR) << "failed to read complete display event payload";
+         return nullptr;
+     }
+-
+-    ssize_t dataSize = read(fd, &response->data, dataLength);
+-    if (dataSize < dataLength) {
+-        LOG(ERROR) << "unexpected display event data size: " << dataSize;
+-        return nullptr;
+-    }
+-
+     return response;
+ }
+ 
+@@ -210,6 +223,9 @@ class XiaomiSm8450UdfpsHandler : public UdfpsHandler {
+ 
+     void onAuthenticationFailed() { onFingerUp(); }
+ 
++    // The base implementation is a no-op. Cancellation must also switch local HBM off.
++    void cancel() override { onFingerUp(); }
++
+   private:
+     fingerprint_device_t* mDevice;
+     android::base::unique_fd disp_fd_;

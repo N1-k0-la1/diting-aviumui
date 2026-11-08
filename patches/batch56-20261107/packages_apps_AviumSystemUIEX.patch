@@ -1,0 +1,174 @@
+diff --git a/app/build.gradle.kts b/app/build.gradle.kts
+index 71d7410..4ebc163 100644
+--- a/app/build.gradle.kts
++++ b/app/build.gradle.kts
+@@ -12,8 +12,8 @@ android {
+         applicationId = "org.avium.systemuiex"
+         minSdk = 33
+         targetSdk = 36
+-        versionCode = 1
+-        versionName = "1.0"
++        versionCode = 10000
++        versionName = "1.0.0"
+ 
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+     }
+diff --git a/app/src/main/AndroidManifest.xml b/app/src/main/AndroidManifest.xml
+index 7e464f7..51eb629 100644
+--- a/app/src/main/AndroidManifest.xml
++++ b/app/src/main/AndroidManifest.xml
+@@ -1,7 +1,9 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+     xmlns:tools="http://schemas.android.com/tools"
+-    package="org.avium.systemuiex">
++    package="org.avium.systemuiex"
++    android:versionCode="10000"
++    android:versionName="1.0.0">
+ 
+     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
+diff --git a/app/src/main/java/org/avium/systemuiex/GestureAreaPercentPreference.java b/app/src/main/java/org/avium/systemuiex/GestureAreaPercentPreference.java
+index 33ea5c8..8f1856a 100644
+--- a/app/src/main/java/org/avium/systemuiex/GestureAreaPercentPreference.java
++++ b/app/src/main/java/org/avium/systemuiex/GestureAreaPercentPreference.java
+@@ -125,7 +125,8 @@ public class GestureAreaPercentPreference extends Preference {
+         final EditText input = new EditText(getContext());
+         input.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+         input.setSingleLine(true);
+-        input.setText(number(GestureAreaValues.percent(mValueDp, mDefaultDp)));
++        final String initialText = number(GestureAreaValues.percent(mValueDp, mDefaultDp));
++        input.setText(initialText);
+         input.selectAll(); input.setContentDescription(getTitle());
+         final FrameLayout container = new FrameLayout(getContext());
+         final int padding = Math.round(24 * getContext().getResources().getDisplayMetrics().density);
+@@ -139,7 +140,9 @@ public class GestureAreaPercentPreference extends Preference {
+                 .setPositiveButton(android.R.string.ok, null).create();
+         dialog.setOnShowListener(d -> {
+             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+-                final Float dp = GestureAreaValues.parsePercent(input.getText().toString(), mDefaultDp, locale());
++                final String edited = input.getText().toString().trim();
++                if (initialText.equals(edited)) { dialog.dismiss(); return; }
++                final Float dp = GestureAreaValues.parsePercent(edited, mDefaultDp, locale());
+                 if (dp == null) { input.setError(range); return; }
+                 if (commit(dp)) dialog.dismiss();
+             });
+diff --git a/app/src/main/java/org/avium/systemuiex/GestureAreaValues.java b/app/src/main/java/org/avium/systemuiex/GestureAreaValues.java
+index 84da9e3..734fc23 100644
+--- a/app/src/main/java/org/avium/systemuiex/GestureAreaValues.java
++++ b/app/src/main/java/org/avium/systemuiex/GestureAreaValues.java
+@@ -20,18 +20,19 @@ final class GestureAreaValues {
+ 
+     static Float parsePercent(String text, float defaultDp, Locale locale) {
+         if (text == null) return null;
+-        final String value = text.trim();
++        final String value = text.trim().replace(',', '.')
++                .replace(java.text.DecimalFormatSymbols.getInstance(locale).getDecimalSeparator(), '.');
+         if (value.isEmpty()) return null;
+-        final NumberFormat format = NumberFormat.getNumberInstance(locale);
++        final NumberFormat format = NumberFormat.getNumberInstance(Locale.ROOT);
+         format.setGroupingUsed(false);
+         final ParsePosition pos = new ParsePosition(0);
+         final Number number = format.parse(value, pos);
+         if (number == null || pos.getIndex() != value.length()) return null;
+         float dp = number.floatValue() * defaultDp / 100f;
+-        // Decimal percentages cannot represent every endpoint exactly (20/30,
+-        // for example). Absorb only floating-point roundoff, not a wider range.
+-        if (Math.abs(dp - MIN_DP) <= 2f * Math.ulp(MIN_DP)) dp = MIN_DP;
+-        if (Math.abs(dp - MAX_DP) <= 2f * Math.ulp(MAX_DP)) dp = MAX_DP;
+-        return validDp(dp) ? dp : null;
++        // Manual percentages map to half-dp steps. Permit only the half-step
++        // rounding margin at an endpoint; reject unrelated out-of-range input.
++        if (!Float.isFinite(dp) || dp < MIN_DP - .25f || dp > MAX_DP + .25f) return null;
++        dp = Math.round(dp * 2f) / 2f;
++        return Math.max(MIN_DP, Math.min(MAX_DP, dp));
+     }
+ }
+diff --git a/app/src/main/java/org/avium/systemuiex/SystemUIEXSettingsFragment.kt b/app/src/main/java/org/avium/systemuiex/SystemUIEXSettingsFragment.kt
+index 56bf2a1..1706487 100644
+--- a/app/src/main/java/org/avium/systemuiex/SystemUIEXSettingsFragment.kt
++++ b/app/src/main/java/org/avium/systemuiex/SystemUIEXSettingsFragment.kt
+@@ -38,6 +38,9 @@ class SystemUIEXSettingsFragment : SettingsBasePreferenceFragment() {
+         bindBehaviorPreferences()
+         bindSwitchPreferences()
+         bindSliderPreferences()
++        findPreference<Preference>("mini_window_next_version")?.summary =
++            requireContext().packageManager
++                .getPackageInfo(requireContext().packageName, 0).versionName
+     }
+ 
+     private fun bindActionPreferences() {
+diff --git a/app/src/main/res/values-zh-rHK/mini_window_version.xml b/app/src/main/res/values-zh-rHK/mini_window_version.xml
+new file mode 100644
+index 0000000..f0b3e04
+--- /dev/null
++++ b/app/src/main/res/values-zh-rHK/mini_window_version.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_next_version_title">小窗版本</string>
++</resources>
+diff --git a/app/src/main/res/values-zh-rHK/strings.xml b/app/src/main/res/values-zh-rHK/strings.xml
+index e8880a6..7fcfad7 100644
+--- a/app/src/main/res/values-zh-rHK/strings.xml
++++ b/app/src/main/res/values-zh-rHK/strings.xml
+@@ -44,7 +44,7 @@
+     <string name="popup_gesture_summary">透過在屏幕底部左右兩側向中央滑動，快捷開啟選單</string>
+     <string name="app_launch_mode_title">應用啟動方式</string>
+     <string name="app_launch_mode_bubble">氣泡視窗</string>
+-    <string name="app_launch_mode_lightweight">輕量小窗 Next (beta)</string>
++    <string name="app_launch_mode_lightweight">輕量小窗 Next</string>
+     <string name="popupview_summary">透過特定手勢啟用輕量小窗 Next</string>
+     <string name="launcher_gesture_title">向上懸停掛起應用</string>
+     <string name="launcher_gesture_summary">啟用向上懸停手勢以掛起目前應用程式</string>
+diff --git a/app/src/main/res/values-zh/mini_window_version.xml b/app/src/main/res/values-zh/mini_window_version.xml
+new file mode 100644
+index 0000000..f0b3e04
+--- /dev/null
++++ b/app/src/main/res/values-zh/mini_window_version.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_next_version_title">小窗版本</string>
++</resources>
+diff --git a/app/src/main/res/values-zh/strings.xml b/app/src/main/res/values-zh/strings.xml
+index 58f5537..7e06e68 100644
+--- a/app/src/main/res/values-zh/strings.xml
++++ b/app/src/main/res/values-zh/strings.xml
+@@ -35,7 +35,7 @@
+     
+     <string name="app_launch_mode_title">应用启动方式</string>
+     <string name="app_launch_mode_bubble">气泡窗口</string>
+-    <string name="app_launch_mode_lightweight">轻量小窗 Next (beta)</string>
++    <string name="app_launch_mode_lightweight">轻量小窗 Next</string>
+     
+     <string name="popupview_summary">在通过特定手势启用轻量小窗 Next</string>
+     
+diff --git a/app/src/main/res/values/mini_window_version.xml b/app/src/main/res/values/mini_window_version.xml
+new file mode 100644
+index 0000000..c716def
+--- /dev/null
++++ b/app/src/main/res/values/mini_window_version.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_next_version_title">Window version</string>
++</resources>
+diff --git a/app/src/main/res/xml/systemuiex_settings.xml b/app/src/main/res/xml/systemuiex_settings.xml
+index e876aa7..bc92710 100644
+--- a/app/src/main/res/xml/systemuiex_settings.xml
++++ b/app/src/main/res/xml/systemuiex_settings.xml
+@@ -113,6 +113,10 @@
+     </PreferenceCategory>
+ 
+     <PreferenceCategory android:title="@string/mini_window_related_settings">
++        <Preference android:key="mini_window_next_version"
++            android:title="@string/mini_window_next_version_title"
++            android:selectable="false"
++            android:persistent="false" />
+         <Preference android:key="mini_window_controls_settings"
+             android:title="@string/mini_window_controls_settings"
+             android:summary="@string/mini_window_controls_summary">

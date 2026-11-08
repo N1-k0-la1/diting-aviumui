@@ -1,0 +1,11 @@
+diff --git a/overlay/FrameworksResCommon/res/values/config.xml b/overlay/FrameworksResCommon/res/values/config.xml
+index 7a5a994..f8f50ef 100644
+--- a/overlay/FrameworksResCommon/res/values/config.xml
++++ b/overlay/FrameworksResCommon/res/values/config.xml
+@@ -191,4 +191,6 @@
+ 
+     <!-- Whether to select voice/data/sms preference without user confirmation -->
+     <bool name="config_voice_data_sms_auto_fallback">true</bool>
++    <!-- Runtime volume ranges are implemented and tested by the Avium audio service. -->
++    <bool name="config_enableVolumeStepCustomization">true</bool>
+ </resources>

@@ -1,0 +1,36 @@
+diff --git a/aidl/fingerprint/Session.cpp b/aidl/fingerprint/Session.cpp
+index 516ce69..f359de7 100644
+--- a/aidl/fingerprint/Session.cpp
++++ b/aidl/fingerprint/Session.cpp
+@@ -197,8 +197,9 @@ ndk::ScopedAStatus Session::resetLockout(const HardwareAuthToken& hat) {
+ 
+ ndk::ScopedAStatus Session::onPointerDown(int32_t /*pointerId*/, int32_t x, int32_t y, float minor,
+                                           float major) {
+-    if (mUdfpsHandler) {
++    if (!mClosed && mUdfpsHandler) {
+         mUdfpsHandler->onFingerDown(x, y, minor, major);
++        if (mClosed) mUdfpsHandler->cancel();
+     }
+     return ndk::ScopedAStatus::ok();
+ }
+@@ -283,6 +284,9 @@ ndk::ScopedAStatus Session::close() {
+         std::lock_guard lock(mEnrollmentsMutex);
+         mEnumeratedEnrollments.clear();
+     }
++    // No session state mutex is held across device callbacks. Pointer down also
++    // checks mClosed after its device call, so a concurrent close cannot relight HBM.
++    if (mUdfpsHandler) mUdfpsHandler->cancel();
+     unlinkDeathRecipient();
+     mCb->onSessionClosed();
+     return ndk::ScopedAStatus::ok();
+@@ -427,7 +431,9 @@ void Session::notify(const fingerprint_msg_t* msg) {
+             int32_t vendorCode = 0;
+             Error result = VendorErrorFilter(msg->data.error, &vendorCode);
+             ALOGD("onError(%hhd, %d)", result, vendorCode);
+-            if (mUdfpsHandler) {
++            // Session::cancel already clears illumination synchronously. A delayed
++            // vendor CANCELED belongs to that old operation, not a newly pressed finger.
++            if (mUdfpsHandler && msg->data.error != FINGERPRINT_ERROR_CANCELED) {
+                 mUdfpsHandler->cancel();
+             }
+             mCb->onError(result, vendorCode);

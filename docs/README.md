@@ -1,6 +1,7 @@
 # 文档导航
 
-- [batch38 当前文件及校验记录](releases/batch38-20261026/README.md)
+- [batch59 当前文件及校验记录](releases/batch59-20261108/README.md)
+- [batch38 历史发布](releases/batch38-20261026/README.md)
 - [batch29 历史发布](releases/batch29-20261019/README.md)
 - [当前发布与验证范围](../README.md) · [发布说明](../RELEASE.md)
 - [ROM 安装](../INSTALL.md) · [OFRP 安装](../OFRP-INSTALL.md) · [构建](../BUILD.md)

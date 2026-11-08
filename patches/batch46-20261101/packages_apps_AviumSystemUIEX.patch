@@ -1,0 +1,44 @@
+diff --git a/app/src/main/res/values-zh/mini_window_related.xml b/app/src/main/res/values-zh/mini_window_related.xml
+new file mode 100644
+index 0000000..e461704
+--- /dev/null
++++ b/app/src/main/res/values-zh/mini_window_related.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Copyright (C) 2026 The AviumUI Project; SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_related_settings">您可能还在找</string>
++    <string name="mini_window_controls_settings">小窗大小与控制设置</string>
++    <string name="mini_window_controls_summary">窗口大小、缩放条、透明度与窗外点击行为</string>
++</resources>
+diff --git a/app/src/main/res/values/mini_window_related.xml b/app/src/main/res/values/mini_window_related.xml
+new file mode 100644
+index 0000000..a48cdf1
+--- /dev/null
++++ b/app/src/main/res/values/mini_window_related.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Copyright (C) 2026 The AviumUI Project; SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_related_settings">Related settings</string>
++    <string name="mini_window_controls_settings">Window size and controls</string>
++    <string name="mini_window_controls_summary">Window size, resize handle, transparency and outside taps</string>
++</resources>
+diff --git a/app/src/main/res/xml/systemuiex_settings.xml b/app/src/main/res/xml/systemuiex_settings.xml
+index 1218b44..81791b0 100644
+--- a/app/src/main/res/xml/systemuiex_settings.xml
++++ b/app/src/main/res/xml/systemuiex_settings.xml
+@@ -115,4 +115,13 @@
+ 
+     </PreferenceCategory>
+ 
++    <PreferenceCategory android:title="@string/mini_window_related_settings">
++        <Preference android:key="mini_window_controls_settings"
++            android:title="@string/mini_window_controls_settings"
++            android:summary="@string/mini_window_controls_summary">
++            <intent android:action="android.intent.action.MAIN"
++                android:targetPackage="com.android.settings"
++                android:targetClass="com.android.settings.Settings$MiniWindowControlsActivity" />
++        </Preference>
++    </PreferenceCategory>
+ </PreferenceScreen>

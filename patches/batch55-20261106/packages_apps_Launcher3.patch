@@ -1,0 +1,73 @@
+diff --git a/quickstep/src/com/android/launcher3/taskbar/TaskbarStashController.java b/quickstep/src/com/android/launcher3/taskbar/TaskbarStashController.java
+index ead8810..c03c14e 100644
+--- a/quickstep/src/com/android/launcher3/taskbar/TaskbarStashController.java
++++ b/quickstep/src/com/android/launcher3/taskbar/TaskbarStashController.java
+@@ -601,7 +601,12 @@ public class TaskbarStashController implements TaskbarControllers.LoggableTaskba
+      */
+     public int getContentHeightToReportToApps() {
+         boolean isTransient = mActivity.isTransientTaskbar();
+-        if (mActivity.isUserSetupComplete() && (mActivity.isPhoneGestureNavMode() || isTransient)) {
++        if (mActivity.isUserSetupComplete() && mActivity.isPhoneGestureNavMode()) {
++            // The invisible gesture shield still consumes touches. Advertise that same area
++            // to apps so their bottom buttons are not laid out behind an untappable strip.
++            return getTouchableHeight();
++        }
++        if (mActivity.isUserSetupComplete() && isTransient) {
+             return getStashedHeight();
+         }
+ 
+diff --git a/quickstep/src/com/android/quickstep/InputConsumerUtils.kt b/quickstep/src/com/android/quickstep/InputConsumerUtils.kt
+index ece5b39..5c41f20 100644
+--- a/quickstep/src/com/android/quickstep/InputConsumerUtils.kt
++++ b/quickstep/src/com/android/quickstep/InputConsumerUtils.kt
+@@ -25,6 +25,8 @@ import com.android.launcher3.statemanager.BaseState
+ import com.android.launcher3.statemanager.StatefulContainer
+ import com.android.launcher3.taskbar.TaskbarDesktopExperienceFlags.enableAutoStashConnectedDisplayTaskbar
+ import com.android.launcher3.taskbar.TaskbarManager
++import com.android.launcher3.taskbar.TaskbarManagerImpl.NAVIGATION_BAR_HINT_URI
++import com.android.launcher3.util.SettingsCache
+ import com.android.launcher3.util.LockedUserState.Companion.get
+ import com.android.quickstep.inputconsumers.AccessibilityInputConsumer
+ import com.android.quickstep.inputconsumers.AssistantInputConsumer
+@@ -561,10 +563,22 @@ object InputConsumerUtils {
+         // with shell-transitions, home is resumed during recents animation, so
+         // explicitly check against recents animation too.
+         // Home is always running and isn't resumed when home shows behind desktop.
++        // On mini -> fullscreen, Launcher can remain resumed for a few frames
++        // after the app already owns focus. Do not turn a second upward drag
++        // into LauncherWithoutFocusInputConsumer's unconditional startHomeIntent.
++        val currentTask = gestureState.runningTask
++        val fullscreenAppOwnsGesture =
++            currentTask != null &&
++                !currentTask.isHomeTask &&
++                !currentTask.isRecentsTask &&
++                currentTask.legacyBaseTask?.windowingMode ==
++                    android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN &&
++                containerInterface.createdContainer?.rootView?.hasWindowFocus() != true
+         val launcherResumedThroughShellTransition =
+             containerInterface.isResumed() &&
+                 !previousGestureState.isRecentsAnimationRunning &&
+-                !desktopState.shouldShowHomeBehindDesktop
++                !desktopState.shouldShowHomeBehindDesktop &&
++                !fullscreenAppOwnsGesture
+ 
+         // If a task fragment within Launcher is resumed
+         val launcherChildActivityResumed =
+@@ -825,8 +839,16 @@ object InputConsumerUtils {
+         rotationTouchHelper: RotationTouchHelper,
+     ): InputConsumer where T : RecentsViewContainer, T : StatefulContainer<S> {
+         val containerInterface = gestureState.getContainerInterface<S, T>()
++        // With the handle hidden, this region also contains ordinary app controls.
++        // A tap must not start a recents transition before an upward gesture is recognized.
++        val deferHiddenHandleTouch =
++            deviceState.isFullyGesturalNavMode &&
++                event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) &&
++                !gestureState.isTrackpadGesture &&
++                !SettingsCache.INSTANCE.get(context).getValue(NAVIGATION_BAR_HINT_URI)
+         val shouldDefer =
+-            (!overviewComponentObserver.isHomeAndOverviewSame ||
++            (deferHiddenHandleTouch ||
++                !overviewComponentObserver.isHomeAndOverviewSame ||
+                 containerInterface.deferStartingActivity(deviceState, event))
+         val disableHorizontalSwipe =
+             deviceState.isInExclusionRegion(event) &&

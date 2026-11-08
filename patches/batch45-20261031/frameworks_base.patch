@@ -1,0 +1,812 @@
+diff --git a/core/java/com/android/internal/util/android/PopUpSettingsHelper.java b/core/java/com/android/internal/util/android/PopUpSettingsHelper.java
+index df134a71d..f0db3e117 100644
+--- a/core/java/com/android/internal/util/android/PopUpSettingsHelper.java
++++ b/core/java/com/android/internal/util/android/PopUpSettingsHelper.java
+@@ -26,6 +26,7 @@ public class PopUpSettingsHelper {
+     public static final String MINI_RESIZE_TRANSPARENCY = "avium_mini_resize_transparency";
+     public static final String MINI_RESIZE_CORNER = "avium_mini_resize_corner";
+     public static final String MINI_DEFAULT_SCALE = "avium_mini_default_scale";
++    public static final String MINI_OUTSIDE_TAP = "avium_mini_outside_tap";
+ 
+     public static int getControlValue(Context context, String key, int fallback, int min, int max) {
+         final int value = Settings.System.getIntForUser(context.getContentResolver(), key,
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationAdapter.java b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationAdapter.java
+index 705e6f15a..49e8685bd 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationAdapter.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationAdapter.java
+@@ -33,6 +33,17 @@ class PopUpViewTransitionAnimationAdapter {
+     final SurfaceControl mLeash;
+ 
+     private boolean mHasSnapshot;
++    private boolean mRetainSnapshot;
++    private final Point mRootOffset = new Point();
++
++    void setRootOffset(Point offset) { mRootOffset.set(offset); }
++    void retainSnapshot() { mRetainSnapshot = true; }
++
++    void applyTransformation(SurfaceControl.Transaction t) {
++        mTransformation.getMatrix().postTranslate(-mRootOffset.x, -mRootOffset.y);
++        t.setMatrix(mLeash, mTransformation.getMatrix(), mMatrix);
++        t.setAlpha(mLeash, mTransformation.getAlpha());
++    }
+ 
+     PopUpViewTransitionAnimationAdapter(Animation animation, Change change) {
+         this(animation, change, change.getLeash());
+@@ -55,7 +66,7 @@ class PopUpViewTransitionAnimationAdapter {
+         if (DEBUG_POP_UP) {
+             Slog.d(TAG, "prepareForFirstFrame");
+         }
+-        if (!mHasSnapshot && mChange.getSnapshot() != null) {
++        if (!mHasSnapshot && !mRetainSnapshot && mChange.getSnapshot() != null) {
+             t.reparent(mChange.getSnapshot(), null);
+         }
+         t.show(mLeash);
+@@ -70,8 +81,7 @@ class PopUpViewTransitionAnimationAdapter {
+     }
+ 
+     void onAnimationUpdateInner(SurfaceControl.Transaction t, long currentPlayTime) {
+-        t.setMatrix(mLeash, mTransformation.getMatrix(), mMatrix);
+-        t.setAlpha(mLeash, mTransformation.getAlpha());
++        applyTransformation(t);
+         if (DEBUG_POP_UP) {
+             Slog.d(TAG, "onAnimationUpdateInner, currentPlayTime=" + currentPlayTime +
+                     ", mChange.mPopUpView=" + mChange.mPopUpView +
+@@ -116,9 +126,7 @@ class PopUpViewTransitionAnimationAdapter {
+ 
+         @Override
+         void onAnimationUpdateInner(SurfaceControl.Transaction t, long currentPlayTime) {
+-            mTransformation.getMatrix().postTranslate(0.0f, 0.0f);
+-            t.setMatrix(mLeash, mTransformation.getMatrix(), mMatrix);
+-            t.setAlpha(mLeash, mTransformation.getAlpha());
++            applyTransformation(t);
+         }
+ 
+         @Override
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationRunner.java b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationRunner.java
+index 0d3a360df..2cc1fa92a 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationRunner.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationRunner.java
+@@ -32,17 +32,9 @@ class PopUpViewTransitionAnimationRunner {
+     private static final String TAG = "PopUpViewTransitionAnimationRunner";
+ 
+     private final PopUpViewTransitionAnimationSpec mAnimationSpec;
+-    private final PopUpViewTransitionHandler mController;
+ 
+-    PopUpViewTransitionAnimationRunner(Context context, PopUpViewTransitionHandler controller) {
++    PopUpViewTransitionAnimationRunner(Context context) {
+         mAnimationSpec = new PopUpViewTransitionAnimationSpec(context);
+-        mController = controller;
+-    }
+-
+-    void startAnimation(IBinder binder, TransitionInfo info, SurfaceControl.Transaction startT, SurfaceControl.Transaction endT) {
+-        createAnimator(info, startT, endT, () -> {
+-            mController.onAnimationFinished(binder);
+-        }).start();
+     }
+ 
+     void setAnimScaleSetting(float scale) {
+@@ -94,53 +86,43 @@ class PopUpViewTransitionAnimationRunner {
+                 runnable.run();
+             }
+         });
+-        startT.apply();
+-        return valueAnimator;
++        return valueAnimator; // The owner composes and applies the shared start transaction.
+     }
+ 
+     private List<PopUpViewTransitionAnimationAdapter> createAnimationAdapters(
+             TransitionInfo info, SurfaceControl.Transaction t) {
+-        final ArrayList adapters = new ArrayList();
++        final ArrayList<PopUpViewTransitionAnimationAdapter> adapters = new ArrayList<>();
+         for (TransitionInfo.Change change : info.getChanges()) {
+-            final int flags = change.getFlags();
+-            if ((flags & FLAG_POP_UP_VIEW) == 0) {
+-                continue;
+-            }
+-            // A mode change can be classified TO_FRONT/OPEN when an existing recent
+-            // task is restored. It still needs the same geometry animation.
+-            if (change.getMode() != TRANSIT_CHANGE
+-                    && change.getMode() != TRANSIT_TO_FRONT
+-                    && change.getMode() != TRANSIT_OPEN) {
+-                if (change.getMode() == TRANSIT_TO_BACK) {
+-                    if (DEBUG_POP_UP) {
+-                        Slog.d(TAG, "createAnimationAdapters, fade out");
+-                    }
+-                    adapters.add(new PopUpViewTransitionAnimationAdapter(
+-                            mAnimationSpec.createFadeOutAnimation(change), change));
+-                }
+-            } else {
+-                if (DEBUG_POP_UP) {
+-                    Slog.d(TAG, "createAnimationAdapters, change.mPopUpView=" + change.mPopUpView);
+-                }
+-                if ((flags & FLAG_LAUNCH_POP_UP_VIEW_FROM_RECENTS) != 0) {
+-                    if (DEBUG_POP_UP) {
+-                        Slog.d(TAG, "createAnimationAdapters, launch from recents");
+-                    }
+-                    adapters.add(new PopUpViewTransitionAnimationAdapter(
+-                            mAnimationSpec.createAnimation(change), change));
+-                } else if ((flags & FLAG_EXIT_POP_UP_VIEW_BY_DRAG) != 0) {
+-                    if (DEBUG_POP_UP) {
+-                        Slog.d(TAG, "createAnimationAdapters, by drag");
+-                    }
+-                    adapters.add(new PopUpViewTransitionAnimationAdapter(
+-                            mAnimationSpec.createAnimation(change), change));
+-                } else {
+-                    if (DEBUG_POP_UP) {
+-                        Slog.d(TAG, "createAnimationAdapters, default");
+-                    }
+-                    adapters.add(new PopUpViewTransitionAnimationAdapter(
+-                            mAnimationSpec.createAnimation(change), change));
+-                }
++            if (!change.hasFlags(FLAG_POP_UP_VIEW)) continue;
++            final int mode = change.getMode();
++            if (mode != TRANSIT_CHANGE && mode != TRANSIT_TO_FRONT && mode != TRANSIT_OPEN
++                    && mode != TRANSIT_TO_BACK) continue;
++            final android.graphics.Point offset =
++                    com.android.wm.shell.shared.TransitionUtil.getRootFor(change, info).getOffset();
++            final PopUpViewTransitionAnimationAdapter live = new PopUpViewTransitionAnimationAdapter(
++                    mode == TRANSIT_TO_BACK ? mAnimationSpec.createFadeOutAnimation(change)
++                            : mAnimationSpec.createAnimation(change), change);
++            live.setRootOffset(offset);
++            adapters.add(live);
++            final android.graphics.Rect before = change.getStartAbsBounds();
++            final android.graphics.Rect after = change.getEndAbsBounds();
++            // The task's old buffer must remain visible until the new orientation is ready.
++            // Screenshot dimensions are raw start bounds, never the scaled drag rectangle.
++            if (mode != TRANSIT_TO_BACK && change.getSnapshot() != null
++                    && change.getParent() == null && !before.isEmpty() && !after.isEmpty()
++                    && (long) before.width() * after.height()
++                            != (long) after.width() * before.height()) {
++                final SurfaceControl snapshot = change.getSnapshot();
++                t.reparent(snapshot,
++                        com.android.wm.shell.shared.TransitionUtil.getRootFor(change, info).getLeash());
++                t.setLayer(snapshot, Integer.MAX_VALUE - info.getChanges().indexOf(change));
++                final PopUpViewTransitionAnimationAdapter old =
++                        new PopUpViewTransitionAnimationAdapter.SnapshotAdapter(
++                                mAnimationSpec.createAspectSnapshotAnimation(change), change, snapshot);
++                old.setRootOffset(offset);
++                // Retain this snapshot; live.prepareForFirstFrame must not detach it.
++                live.retainSnapshot();
++                adapters.add(old);
+             }
+         }
+         return adapters;
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationSpec.java b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationSpec.java
+index 49586d885..8e18d5a6d 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationSpec.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationSpec.java
+@@ -53,7 +53,7 @@ class PopUpViewTransitionAnimationSpec {
+ 
+     private final Interpolator mFastOutExtraSlowInInterpolator;
+ 
+-    private float mTransitionAnimationScaleSetting;
++    private float mTransitionAnimationScaleSetting = 1f;
+ 
+     PopUpViewTransitionAnimationSpec(Context context) {
+         mFastOutExtraSlowInInterpolator = AnimationUtils.loadInterpolator(context,
+@@ -134,6 +134,34 @@ class PopUpViewTransitionAnimationSpec {
+         return animationSet;
+     }
+ 
++    Animation createAspectSnapshotAnimation(TransitionInfo.Change change) {
++        final long duration = (long) (ANIMATION_DURATION_MODE_CHANGING * mTransitionAnimationScaleSetting);
++        final Rect source = change.getStartAbsBounds();
++        final Rect renderedStart = change.mPopUpView.mStartDragBounds;
++        final Rect end = change.getEndAbsBounds();
++        final float startW = change.mPopUpView.mStartScale
++                * (renderedStart.isEmpty() ? source.width() : renderedStart.width());
++        final float startH = change.mPopUpView.mStartScale
++                * (renderedStart.isEmpty() ? source.height() : renderedStart.height());
++        final AnimationSet set = new AnimationSet(false);
++        final ScaleAnimation scale = new ScaleAnimation(startW / source.width(),
++                change.mPopUpView.mEndScale * end.width() / source.width(),
++                startH / source.height(),
++                change.mPopUpView.mEndScale * end.height() / source.height());
++        scale.setInterpolator(INTERPOLATOR_MODE_CHANGING); scale.setDuration(duration);
++        set.addAnimation(scale);
++        final TranslateAnimation position = new TranslateAnimation(change.mPopUpView.mStartPos.x,
++                change.mPopUpView.mEndPos.x, change.mPopUpView.mStartPos.y,
++                change.mPopUpView.mEndPos.y);
++        position.setInterpolator(INTERPOLATOR_MODE_CHANGING); position.setDuration(duration);
++        set.addAnimation(position);
++        final AlphaAnimation fade = new AlphaAnimation(1f, 0f);
++        fade.setStartOffset(duration * 3 / 4); fade.setDuration(duration - duration * 3 / 4);
++        set.addAnimation(fade);
++        set.initialize(source.width(), source.height(), end.width(), end.height());
++        return set;
++    }
++
+     Animation createAnimation(TransitionInfo.Change change) {
+         final long duration = (long) (ANIMATION_DURATION_MODE_CHANGING * mTransitionAnimationScaleSetting);
+         final AnimationSet animationSet = new AnimationSet(false);
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionHandler.java b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionHandler.java
+index 422d4f889..4a92b86b6 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionHandler.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionHandler.java
+@@ -11,6 +11,7 @@ import static android.window.TransitionInfo.FLAG_POP_UP_VIEW;
+ 
+ import static org.rising.DebugConstants.DEBUG_POP_UP;
+ 
++import android.animation.Animator;
+ import android.app.ActivityManager;
+ import android.app.WindowConfiguration;
+ import android.content.Context;
+@@ -29,7 +30,8 @@ public class PopUpViewTransitionHandler implements Transitions.TransitionHandler
+ 
+     private static final String TAG = "PopUpViewTransitionHandler";
+ 
+-    private final ArrayMap<IBinder, Transitions.TransitionFinishCallback> mTransitionCallbacks = new ArrayMap<>();
++    private final ArrayMap<IBinder, Animator> mAnimations = new ArrayMap<>();
++    private final ArrayMap<IBinder, Transitions.TransitionHandler> mOtherHandlers = new ArrayMap<>();
+ 
+     private final Transitions mTransitions;
+ 
+@@ -37,7 +39,7 @@ public class PopUpViewTransitionHandler implements Transitions.TransitionHandler
+ 
+     public PopUpViewTransitionHandler(Context context, ShellInit shellInit, Transitions transitions) {
+         mTransitions = transitions;
+-        mAnimationRunner = new PopUpViewTransitionAnimationRunner(context, this);
++        mAnimationRunner = new PopUpViewTransitionAnimationRunner(context);
+         if (Transitions.ENABLE_SHELL_TRANSITIONS) {
+             shellInit.addInitCallback(() -> {
+                 mTransitions.addHandler(PopUpViewTransitionHandler.this);
+@@ -60,8 +62,7 @@ public class PopUpViewTransitionHandler implements Transitions.TransitionHandler
+                 if (DEBUG_POP_UP) {
+                     Slog.d(TAG, "handled, transition=" + binder + ", info=" + info);
+                 }
+-                mTransitionCallbacks.put(binder, callback);
+-                mAnimationRunner.startAnimation(binder, info, startT, endT);
++                startMixedAnimation(binder, info, startT, endT, callback);
+                 return true;
+             }
+         }
+@@ -82,14 +83,68 @@ public class PopUpViewTransitionHandler implements Transitions.TransitionHandler
+         mAnimationRunner.setAnimScaleSetting(scale);
+     }
+ 
+-    void onAnimationFinished(IBinder binder) {
+-        final Transitions.TransitionFinishCallback callback = mTransitionCallbacks.remove(binder);
+-        if (callback == null) {
+-            throw new IllegalStateException("No finish callback found");
++    private static boolean isPopupOwned(TransitionInfo.Change change, TransitionInfo info) {
++        // Children inherit their parent's animation. Never give one leash to two handlers.
++        for (int depth = 0; change != null && depth <= info.getChanges().size(); depth++) {
++            if (change.hasFlags(FLAG_POP_UP_VIEW)) return true;
++            change = change.getParent() == null ? null : info.getChange(change.getParent());
+         }
+-        if (DEBUG_POP_UP) {
+-            Slog.d(TAG, "onAnimationFinished!");
++        return false;
++    }
++
++    private void startMixedAnimation(IBinder token, TransitionInfo info,
++            SurfaceControl.Transaction startT, SurfaceControl.Transaction finishT,
++            Transitions.TransitionFinishCallback callback) {
++        // Like DefaultMixedHandler.subCopy, share surfaces without taking ownership of
++        // their lifetime. Transitions releases the original TransitionInfo exactly once.
++        final TransitionInfo other = new TransitionInfo(TRANSIT_CHANGE, info.getFlags());
++        other.setTrack(info.getTrack()); other.setDebugId(info.getDebugId());
++        for (int i = 0; i < info.getRootCount(); i++) other.addRoot(info.getRoot(i));
++        for (TransitionInfo.Change change : info.getChanges()) {
++            if (!isPopupOwned(change, info)) other.addChange(change);
++        }
++        final boolean hasOther = !other.getChanges().isEmpty();
++        final boolean[] finished = {false, !hasOther};
++        final WindowContainerTransaction[] merged = {null};
++        final Runnable finishIfReady = () -> {
++            if (!finished[0] || !finished[1]) return;
++            mAnimations.remove(token); mOtherHandlers.remove(token);
++            callback.onTransitionFinished(merged[0]);
++        };
++        // Prepare popup geometry into startT, but do not submit it early. A display
++        // rotation handler must add its snapshot/transform before the SAME apply.
++        final Animator popup = mAnimationRunner.createAnimator(info, startT, finishT, () -> {
++            if (finished[0]) return;
++            finished[0] = true; finishIfReady.run();
++        });
++        mAnimations.put(token, popup);
++        if (hasOther) {
++            final Transitions.TransitionHandler handler = mTransitions.dispatchTransition(
++                    token, other, startT, finishT, wct -> {
++                        if (finished[1]) return;
++                        if (wct != null) {
++                            if (merged[0] == null) merged[0] = wct;
++                            else merged[0].merge(wct, true);
++                        }
++                        finished[1] = true; finishIfReady.run();
++                    }, this);
++            mOtherHandlers.put(token, handler);
++        } else {
++            startT.apply();
++        }
++        // Callbacks run on the Shell main thread, including zero-duration animators.
++        popup.start();
++    }
++
++    @Override
++    public void mergeAnimation(IBinder transition, TransitionInfo info,
++            SurfaceControl.Transaction startT, SurfaceControl.Transaction finishT,
++            IBinder mergeTarget, Transitions.TransitionFinishCallback callback) {
++        final Animator popup = mAnimations.get(mergeTarget);
++        final Transitions.TransitionHandler other = mOtherHandlers.get(mergeTarget);
++        if (other != null) {
++            other.mergeAnimation(transition, info, startT, finishT, mergeTarget, callback);
+         }
+-        callback.onTransitionFinished(null);
++        if (popup != null) popup.end();
+     }
+ }
+diff --git a/services/core/java/com/android/server/wm/DimmerWindow.java b/services/core/java/com/android/server/wm/DimmerWindow.java
+index e5f060077..4836d8819 100644
+--- a/services/core/java/com/android/server/wm/DimmerWindow.java
++++ b/services/core/java/com/android/server/wm/DimmerWindow.java
+@@ -11,6 +11,9 @@ import android.content.Context;
+ import android.content.res.Configuration;
+ import android.graphics.Canvas;
+ import android.graphics.PixelFormat;
++import android.graphics.Paint;
++import android.graphics.Color;
++import android.view.ViewConfiguration;
+ import android.graphics.Rect;
+ import android.graphics.RectF;
+ import android.graphics.Region;
+@@ -43,6 +46,10 @@ class DimmerWindow {
+     private DimView mView;
+     private WindowManager mWindowManager;
+     private boolean mAdded;
++    // Published across the WM/UI threads. Rectangles are immutable after publication.
++    private volatile Task mDismissDragTask;
++    private volatile boolean mDismissHover;
++    private volatile Rect mDismissTarget = new Rect();
+     private DimmerWindow() {}
+ 
+     Task getTask() { return mLastDimmerTask; }
+@@ -86,6 +93,7 @@ class DimmerWindow {
+             if (!tasks.contains(task)) {
+                 final MiniWindowEdgeBarHelper old = mControls.remove(task);
+                 if (old != null) old.setTask(null);
++                endCompactDismissDrag(task, false);
+             }
+         }
+         if (tasks.isEmpty()) {
+@@ -129,6 +137,81 @@ class DimmerWindow {
+         onResizeChanged();
+     }
+ 
++    // Registry order records activation history; only WM hierarchy defines occlusion.
++    private List<Task> getControlOrder() {
++        final List<Task> registered = mTasks;
++        if (registered.isEmpty()) return List.of();
++        final Task anchor = registered.get(0);
++        synchronized (anchor.mWmService.mGlobalLock) {
++            final DisplayContent dc = anchor.getDisplayContent();
++            if (dc == null) return List.of();
++            final ArrayList<Task> order = new ArrayList<>();
++            dc.forAllRootTasks((java.util.function.Consumer<Task>) task -> {
++                if (registered.contains(task) && task.isVisibleRequested() && task.isAlwaysOnTop()
++                        && !PopUpWindowController.getInstance().isPopUpTaskExiting(task)) {
++                    order.add(task);
++                }
++            }, false /* back to front */);
++            return order;
++        }
++    }
++
++    void updateCompactDismissDrag(Task task, float x, float y) {
++        final Rect target = mDismissTarget;
++        final boolean hover = target.contains(Math.round(x), Math.round(y));
++        if (hover && (mDismissDragTask != task || !mDismissHover)) {
++            PopUpWindowController.getInstance().triggerVibrate();
++        }
++        mDismissDragTask = task;
++        mDismissHover = hover;
++        if (mView != null) mView.postInvalidate();
++    }
++
++    boolean endCompactDismissDrag(Task task, boolean released) {
++        if (mDismissDragTask != task) return false;
++        final boolean dismiss = released && mDismissHover;
++        mDismissDragTask = null;
++        mDismissHover = false;
++        if (mView != null) mView.postInvalidate();
++        return dismiss;
++    }
++
++    private Region outsideTapRegion(List<Task> order) {
++        final Region region = new Region();
++        if (!PopUpSettingsConfig.getInstance().collapseOnOutsideTap() || mView == null) return region;
++        boolean expanded = false;
++        for (Task task : order) {
++            final TaskWindowSurfaceInfo info = task.mWindowContainerExt.getTaskWindowSurfaceInfo();
++            if (info != null && !info.isMiniWindowCompact()) expanded = true;
++        }
++        if (!expanded) return region;
++        region.set(0, 0, mView.getWidth(), mView.getHeight());
++        for (Task task : order) {
++            final MiniWindowEdgeBarHelper helper = mControls.get(task);
++            if (helper == null) continue;
++            region.op(helper.getWindowBounds(), Region.Op.DIFFERENCE);
++            final Region controls = new Region();
++            helper.addTouchableRegion(controls);
++            region.op(controls, Region.Op.DIFFERENCE);
++        }
++        // Keep keyboard, shade/status and system navigation available as before.
++        if (!order.isEmpty()) {
++            final Task anchor = order.get(0);
++            synchronized (anchor.mWmService.mGlobalLock) {
++                final DisplayContent dc = anchor.getDisplayContent();
++                if (dc == null) return new Region();
++                for (WindowState window : new WindowState[] { dc.mInputMethodWindow,
++                        dc.getDisplayPolicy().getStatusBar(), dc.getDisplayPolicy().getNavigationBar() }) {
++                    if (window == null || !window.isVisible()) continue;
++                    final Region excluded = new Region();
++                    window.getTouchableRegion(excluded);
++                    region.op(excluded, Region.Op.DIFFERENCE);
++                }
++            }
++        }
++        return region;
++    }
++
+     private Region visibleControls(Task task, List<Task> order) {
+         final Region region = new Region();
+         final MiniWindowEdgeBarHelper helper = mControls.get(task);
+@@ -145,19 +228,32 @@ class DimmerWindow {
+ 
+     private class DimView extends View implements ViewTreeObserver.OnComputeInternalInsetsListener {
+         private MiniWindowEdgeBarHelper mTouchOwner;
++        private boolean mOutsideGesture;
++        private float mDownX, mDownY;
++        private final Paint mDismissPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
++        @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
++            super.onSizeChanged(w, h, oldw, oldh);
++            final float density = getResources().getDisplayMetrics().density;
++            final int radius = Math.round(32 * density);
++            final int cy = Math.round(76 * density);
++            mDismissTarget = new Rect(w / 2 - radius, cy - radius, w / 2 + radius, cy + radius);
++        }
+         DimView(Context context) { super(context); setWillNotDraw(false); }
+         @Override protected void onAttachedToWindow() {
+             super.onAttachedToWindow(); getViewTreeObserver().addOnComputeInternalInsetsListener(this);
+         }
+         @Override protected void onDetachedFromWindow() {
+             getViewTreeObserver().removeOnComputeInternalInsetsListener(this);
+-            mTouchOwner = null; super.onDetachedFromWindow();
++            mTouchOwner = null; mOutsideGesture = false;
++            mDismissDragTask = null; mDismissHover = false;
++            super.onDetachedFromWindow();
+         }
+         @Override public void onComputeInternalInsets(ViewTreeObserver.InternalInsetsInfo info) {
+             info.setTouchableInsets(ViewTreeObserver.InternalInsetsInfo.TOUCHABLE_INSETS_REGION);
+             info.touchableRegion.setEmpty();
+-            final List<Task> order = mTasks;
++            final List<Task> order = getControlOrder();
+             for (Task task : order) info.touchableRegion.op(visibleControls(task, order), Region.Op.UNION);
++            info.touchableRegion.op(outsideTapRegion(order), Region.Op.UNION);
+             info.touchableRegion.op(0, 0, getWidth(), getHeight(), Region.Op.INTERSECT);
+         }
+         @Override protected void onVisibilityChanged(View changed, int visibility) {
+@@ -174,7 +270,7 @@ class DimmerWindow {
+         }
+         @Override protected void onDraw(Canvas canvas) {
+             super.onDraw(canvas);
+-            final List<Task> order = mTasks;
++            final List<Task> order = getControlOrder();
+             for (Task task : order) {
+                 final MiniWindowEdgeBarHelper helper = mControls.get(task);
+                 if (helper == null) continue;
+@@ -186,19 +282,62 @@ class DimmerWindow {
+                 }
+                 helper.onDraw(canvas); canvas.restoreToCount(save);
+             }
++            drawDismissTarget(canvas);
++        }
++        private void drawDismissTarget(Canvas canvas) {
++            if (mDismissDragTask == null) return;
++            final Rect target = mDismissTarget;
++            final float radius = target.width() / 2f;
++            final float cx = target.exactCenterX(), cy = target.exactCenterY();
++            mDismissPaint.setStyle(Paint.Style.FILL);
++            mDismissPaint.setColor(mDismissHover ? 0xFFE65353 : 0xCC303030);
++            canvas.drawCircle(cx, cy, radius, mDismissPaint);
++            mDismissPaint.setColor(Color.WHITE);
++            mDismissPaint.setStyle(Paint.Style.STROKE);
++            mDismissPaint.setStrokeWidth(getResources().getDisplayMetrics().density * 2.5f);
++            mDismissPaint.setStrokeCap(Paint.Cap.ROUND);
++            final float arm = radius * .28f;
++            canvas.drawLine(cx-arm, cy-arm, cx+arm, cy+arm, mDismissPaint);
++            canvas.drawLine(cx-arm, cy+arm, cx+arm, cy-arm, mDismissPaint);
+         }
+         @Override public boolean onTouchEvent(MotionEvent event) {
+             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                 mTouchOwner = null;
+-                final List<Task> order = mTasks;
++                mOutsideGesture = false;
++                mDownX = event.getX(); mDownY = event.getY();
++                final List<Task> order = getControlOrder();
+                 for (int i = order.size() - 1; i >= 0; i--) {
+                     final Task task = order.get(i);
+                     if (visibleControls(task, order).contains((int) event.getX(), (int) event.getY())) {
+                         mTouchOwner = mControls.get(task);
+-                        PopUpWindowController.getInstance().activateMiniWindowFromTouch(task);
+-                        break;
++                        // Claim DOWN before raising/focusing changes task configuration.
++                        if (mTouchOwner != null && mTouchOwner.onTouchEvent(event)) {
++                            PopUpWindowController.getInstance().activateMiniWindowFromTouch(task);
++                        }
++                        return true;
+                     }
+                 }
++                mOutsideGesture = outsideTapRegion(order).contains(
++                        (int) event.getX(), (int) event.getY());
++            }
++            if (mOutsideGesture) {
++                final int action = event.getActionMasked();
++                if (action == MotionEvent.ACTION_UP) {
++                    final float slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
++                    if (Math.hypot(event.getX()-mDownX, event.getY()-mDownY) <= slop
++                            && PopUpSettingsConfig.getInstance().collapseOnOutsideTap()) {
++                        PopUpWindowController.getInstance().collapseAllMiniWindows();
++                    }
++                }
++                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
++                    mOutsideGesture = false;
++                } else if (action == MotionEvent.ACTION_POINTER_DOWN
++                        || Math.hypot(event.getX()-mDownX, event.getY()-mDownY)
++                                > ViewConfiguration.get(getContext()).getScaledTouchSlop()) {
++                    // Consume the rest of an accepted stream without treating a swipe as a tap.
++                    mDownX = Float.POSITIVE_INFINITY;
++                }
++                return true;
+             }
+             if (mTouchOwner == null) return false;
+             mTouchOwner.onTouchEvent(event);
+@@ -209,14 +348,14 @@ class DimmerWindow {
+     }
+ 
+     Task findTaskAtPoint(int x, int y) {
+-        final List<Task> tasks = mTasks;
++        final List<Task> tasks = getControlOrder();
+         for (int i = tasks.size() - 1; i >= 0; i--) {
+             final Task task = tasks.get(i);
+             if (!task.isAttached() || !task.isVisibleRequested()
+                     || !task.getWindowConfiguration().isMiniExtWindowMode()
+                     || PopUpWindowController.getInstance().isPopUpTaskExiting(task)) continue;
+             final TaskWindowSurfaceInfo info = task.mWindowContainerExt.getTaskWindowSurfaceInfo();
+-            if (info != null && info.getTaskWindowSurfaceBounds().contains(x, y)) return task;
++            if (info != null && info.getMiniWindowVisualBounds().contains(x, y)) return task;
+             if (visibleControls(task, tasks).contains(x, y)) return task;
+         }
+         return null;
+diff --git a/services/core/java/com/android/server/wm/InputMonitor.java b/services/core/java/com/android/server/wm/InputMonitor.java
+index 2dcdc0209..9f9f62fa4 100644
+--- a/services/core/java/com/android/server/wm/InputMonitor.java
++++ b/services/core/java/com/android/server/wm/InputMonitor.java
+@@ -265,6 +265,11 @@ final class InputMonitor {
+         // window within the primary task but should not get any touches going to the secondary
+         // task.
+         int flags = w.mAttrs.flags;
++        // A compact preview is a system control, never interactive app content.
++        // Guard input in the dispatcher as well as in the separate control overlay.
++        if (PopUpWindowController.getInstance().shouldBlockMiniWindowAppInput(w)) {
++            flags |= FLAG_NOT_TOUCHABLE;
++        }
+         if (w.mAttrs.isModal()) {
+             flags = flags | FLAG_NOT_TOUCH_MODAL;
+         }
+diff --git a/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java b/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
+index 772eb00e7..33daceb0d 100644
+--- a/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
++++ b/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
+@@ -95,6 +95,9 @@ class MiniWindowEdgeBarHelper {
+                 if (!mListening || mView != view || mTask != task
+                         || generation != mGestureGeneration) return;
+                 updateBounds();
++                // Same bounds can still have different input ownership after focus,
++                // z-order changes, or the last presentation-animation frame.
++                view.requestLayout();
+                 view.invalidate();
+             }
+         });
+@@ -145,6 +148,7 @@ class MiniWindowEdgeBarHelper {
+     }
+ 
+     private void resetGestureState() {
++        DimmerWindow.getInstance().endCompactDismissDrag(mTask, false);
+         mGestureGeneration++;
+         mGestureActive = false;
+         mConsumeGesture = false;
+@@ -218,6 +222,8 @@ class MiniWindowEdgeBarHelper {
+             if (mDragAxis == AXIS_NONE
+                     && Math.max(Math.abs(dx), Math.abs(dy)) <= mDragSlop) return;
+             mDragAxis = AXIS_MOVE;
++            DimmerWindow.getInstance().updateCompactDismissDrag(mTask,
++                    event.getRawX(), event.getRawY());
+             applyWindowGeometry(mStartScale, new Point(
+                     mStartCenterPos.x + Math.round(dx), mStartCenterPos.y + Math.round(dy)));
+             return;
+@@ -311,6 +317,8 @@ class MiniWindowEdgeBarHelper {
+             case MotionEvent.ACTION_UP:
+                 if (!mConsumeGesture) return false;
+                 handleActionMove(event);
++                final boolean dismiss = mGestureActive && mCompactGesture && mDragAxis == AXIS_MOVE
++                        && DimmerWindow.getInstance().endCompactDismissDrag(mTask, true);
+                 final boolean compactTap = mGestureActive && mCompactGesture && mDragAxis == AXIS_NONE;
+                 final boolean resized = mGestureActive && mDragAxis == AXIS_RESIZE;
+                 final int target = mExitTarget;
+@@ -318,6 +326,11 @@ class MiniWindowEdgeBarHelper {
+                 final boolean cornerResized = mGestureActive && mDragAxis == AXIS_CORNER && mCornerResized;
+                 // Invalidate queued drag frames before the final mode/bounds update.
+                 resetGestureState();
++                if (dismiss && canManipulateTask()) {
++                    PopUpWindowController.getInstance().moveActivityTaskToBack(mTask,
++                            PopUpWindowController.MOVE_TO_BACK_FROM_LEAVE_BUTTON);
++                    return true;
++                }
+                 if (compactTap && canManipulateTask()) {
+                     PopUpWindowController.getInstance().expandCompactMiniWindow(mTask);
+                 }
+diff --git a/services/core/java/com/android/server/wm/PopUpAnimationController.java b/services/core/java/com/android/server/wm/PopUpAnimationController.java
+index 67185e720..c39f17e14 100644
+--- a/services/core/java/com/android/server/wm/PopUpAnimationController.java
++++ b/services/core/java/com/android/server/wm/PopUpAnimationController.java
+@@ -462,6 +462,8 @@ class PopUpAnimationController {
+                         mService.mAnimationHandler.post(() -> {
+                             synchronized (mService.mGlobalLock) {
+                                 mService.scheduleAnimationLocked();
++                                if (mTask != null) mTask.mWindowContainerExt
++                                        .getTaskWindowSurfaceInfo().updateMiniWindowInput();
+                                 DimmerWindow.getInstance().onResizeChanged();
+                             }
+                         });
+@@ -929,6 +931,8 @@ class PopUpAnimationController {
+                     mService.mAnimationHandler.post(() -> {
+                         synchronized (mService.mGlobalLock) {
+                             mService.scheduleAnimationLocked();
++                            if (mTask != null) mTask.mWindowContainerExt
++                                    .getTaskWindowSurfaceInfo().updateMiniWindowInput();
+                         }
+                     });
+                 }
+diff --git a/services/core/java/com/android/server/wm/PopUpSettingsConfig.java b/services/core/java/com/android/server/wm/PopUpSettingsConfig.java
+index 3218fc3c4..c63ca71ca 100644
+--- a/services/core/java/com/android/server/wm/PopUpSettingsConfig.java
++++ b/services/core/java/com/android/server/wm/PopUpSettingsConfig.java
+@@ -52,6 +52,9 @@ class PopUpSettingsConfig {
+     private volatile int mResizeAlpha = 255;
+     private volatile int mResizeCorner = 2;
+     private volatile int mDefaultMiniScalePercent = 100;
++    private volatile boolean mCollapseOnOutsideTap;
++
++    boolean collapseOnOutsideTap() { return mCollapseOnOutsideTap; }
+ 
+     int getNavigationAlpha() { return mNavigationAlpha; }
+     int getResizeAlpha() { return mResizeAlpha; }
+@@ -68,6 +71,8 @@ class PopUpSettingsConfig {
+                 PopUpSettingsHelper.MINI_RESIZE_CORNER, 2, 0, 3);
+         mDefaultMiniScalePercent = PopUpSettingsHelper.getControlValue(mContext,
+                 PopUpSettingsHelper.MINI_DEFAULT_SCALE, 100, 70, 130);
++        mCollapseOnOutsideTap = PopUpSettingsHelper.getControlValue(mContext,
++                PopUpSettingsHelper.MINI_OUTSIDE_TAP, 0, 0, 1) == 1;
+         DimmerWindow.getInstance().onControlsSettingsChanged();
+     }
+ 
+@@ -147,7 +152,8 @@ class PopUpSettingsConfig {
+             for (String key : new String[] {PopUpSettingsHelper.MINI_NAV_TRANSPARENCY,
+                     PopUpSettingsHelper.MINI_RESIZE_TRANSPARENCY,
+                     PopUpSettingsHelper.MINI_RESIZE_CORNER,
+-                    PopUpSettingsHelper.MINI_DEFAULT_SCALE}) {
++                    PopUpSettingsHelper.MINI_DEFAULT_SCALE,
++                    PopUpSettingsHelper.MINI_OUTSIDE_TAP}) {
+                 resolver.registerContentObserver(Settings.System.getUriFor(key),
+                         false, this, UserHandle.USER_ALL);
+             }
+@@ -169,6 +175,7 @@ class PopUpSettingsConfig {
+                 case PopUpSettingsHelper.MINI_RESIZE_TRANSPARENCY:
+                 case PopUpSettingsHelper.MINI_RESIZE_CORNER:
+                 case PopUpSettingsHelper.MINI_DEFAULT_SCALE:
++                case PopUpSettingsHelper.MINI_OUTSIDE_TAP:
+                     updateControls();
+                     break;
+                 case POP_UP_NOTIFICATION_BLACKLIST:
+diff --git a/services/core/java/com/android/server/wm/PopUpWindowController.java b/services/core/java/com/android/server/wm/PopUpWindowController.java
+index 0429efc89..e5713b093 100644
+--- a/services/core/java/com/android/server/wm/PopUpWindowController.java
++++ b/services/core/java/com/android/server/wm/PopUpWindowController.java
+@@ -187,14 +187,18 @@ public class PopUpWindowController {
+                 final Task targetTask = token.windowType == TYPE_PINNED_WINDOW_DISMISS_HINT
+                         ? PinnedWindowOverlayController.getInstance().getTask()
+                         : DimmerWindow.getInstance().getTopControlTask(displayContent);
+-                if (targetTask != null && targetTask.mSurfaceControl != null) {
+-                    if (targetTask.isAlwaysOnTop()) {
+-                        t.setRelativeLayer(token.mSurfaceControl, targetTask.mSurfaceControl,
+-                                token.windowType == TYPE_MINI_WINDOW_DIMMER ? 1 : -1);
+-                    } else {
+-                        mTransaction.setLayer(token.mSurfaceControl, 1);
+-                        mTransaction.apply();
+-                    }
++                if (targetTask != null && targetTask.mSurfaceControl != null
++                        && targetTask.isAlwaysOnTop()) {
++                    // A task's activities use increasing child layers. Relative z=1
++                    // puts the controls BETWEEN its first and second activities, so
++                    // e.g. a compact Bilibili video page receives the tap before us.
++                    // Follow SurfaceAnimator and remain above ALL activity children.
++                    token.assignRelativeLayer(t, targetTask.mSurfaceControl,
++                            token.windowType == TYPE_MINI_WINDOW_DIMMER
++                                    ? Integer.MAX_VALUE : -1, true /* forceUpdate */);
++                } else {
++                    // Detach stale relative-z references when the last target leaves.
++                    token.setLayer(t, layer);
+                 }
+             }
+         }
+@@ -663,6 +667,24 @@ public class PopUpWindowController {
+         }
+     }
+ 
++    void collapseAllMiniWindows() {
++        synchronized (mAtmService.mGlobalLock) {
++            // Stable identities: collapse changes activation order while iterating.
++            for (Task task : TopActivityRecorder.getInstance().getMiniWindowTasks()) {
++                collapseMiniWindow(task);
++            }
++        }
++    }
++
++    boolean shouldBlockMiniWindowAppInput(WindowState window) {
++        final Task task = window.getTask();
++        final Task root = task != null ? task.getRootTask() : null;
++        if (root == null || !root.getWindowConfiguration().isMiniExtWindowMode()) return false;
++        final TaskWindowSurfaceInfo info = root.mWindowContainerExt.getTaskWindowSurfaceInfo();
++        return info != null && (info.isMiniWindowCompact()
++                || info.isMiniWindowPresentationAnimating());
++    }
++
+     void collapseMiniWindow(Task task) {
+         synchronized (mAtmService.mGlobalLock) {
+             final Task root = task != null ? task.getRootTask() : null;
+@@ -716,9 +738,12 @@ public class PopUpWindowController {
+             if (task == null || !task.isAttached()
+                     || !task.getWindowConfiguration().isMiniExtWindowMode()
+                     || isPopUpTaskExiting(task)) return;
+-            TopActivityRecorder.getInstance().activateMini(task);
+-            task.moveToFront("mini-window-touch");
++            // setFocusedTask owns both focus AND task ordering inside the normal
++            // Shell transition/ActionChain. Preemptively moving the task to front
++            // makes its already-top check suppress that transition, leaving the
++            // SurfaceFlinger root order unchanged despite the new logical focus.
+             mAtmService.setFocusedTask(task.mTaskId);
++            TopActivityRecorder.getInstance().activateMini(task);
+             final DisplayContent dc = task.getDisplayContent();
+             if (dc != null) dc.assignWindowLayers(false);
+             setMiniWindowInputFocus(true);
+diff --git a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+index 1f1cc8446..7464b374f 100644
+--- a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
++++ b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+@@ -82,7 +82,16 @@ class TaskWindowSurfaceInfo {
+     }
+ 
+     boolean isMiniWindowCompact() { return mMiniWindowCompact; }
+-    void setMiniWindowCompact(boolean compact) { mMiniWindowCompact = compact; }
++    void setMiniWindowCompact(boolean compact) {
++        mMiniWindowCompact = compact;
++        updateMiniWindowInput();
++    }
++
++    void updateMiniWindowInput() {
++        if (mTask != null && mTask.mDisplayContent != null) {
++            mTask.mDisplayContent.getInputMonitor().updateInputWindowsLw(true);
++        }
++    }
+     void requestMiniWindowPlacement() { mMiniPlacementPending = true; }
+ 
+     int getMiniStaggerSlot() { return mMiniStaggerSlot; }
+@@ -165,6 +174,7 @@ class TaskWindowSurfaceInfo {
+         final Rect bounds = new Rect(mTask.getBounds());
+         mPopUpAnimationController.playMiniPresentationAnimation(start, end,
+                 bounds.width(), bounds.height(), startScale, getWindowSurfaceRealScale());
++        updateMiniWindowInput();
+     }
+ 
+     void placeNewMiniWindow(int ordinal) {

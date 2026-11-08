@@ -1,0 +1,80 @@
+diff --git a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+index 4170f29..0a304b6 100644
+--- a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
++++ b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+@@ -2402,6 +2402,31 @@ public abstract class AbsSwipeUpHandler<
+ 
+     @UiThread
+     private void finishRejectHome() {
++        if (mAviumMiniHandoffStarted && !mAviumMiniHandoffReady) return;
++        if (!mAviumMiniHandoffStarted && mPendingAviumFloatTaskId > 0
++                && mRecentsAnimationController != null && mRemoteTargetHandles != null
++                && mRemoteTargetHandles.length == 1) {
++            // Stop issuing recents transforms before waiting for the last queued
++            // RenderThread transaction. Otherwise it can overwrite Shell's first
++            // mini frame after the WCT has already changed task mode/bounds.
++            mAviumMiniHandoffStarted = true;
++            captureAviumMiniStartBounds();
++            final RecentsAnimationController controller = mRecentsAnimationController;
++            final int taskId = mPendingAviumFloatTaskId;
++            final RemoteAnimationTargets.ReleaseCheck releaseCheck = mRemoteTargetHandles[0]
++                    .getTransformParams().getSyncTransactionReleaseCheck();
++            if (releaseCheck != null) {
++                releaseCheck.addOnSafeToReleaseCallback(() -> {
++                    if (!mCanceled && mRecentsAnimationController == controller
++                            && mPendingAviumFloatTaskId == taskId) {
++                        mAviumMiniHandoffReady = true;
++                        finishRejectHome();
++                    }
++                });
++                return;
++            }
++            mAviumMiniHandoffReady = true;
++        }
+         final int miniTaskId = mPendingAviumFloatTaskId;
+         mPendingAviumFloatTaskId = -1;
+         final Rect miniStartBounds = new Rect(mPendingAviumFloatStartBounds);
+@@ -3140,6 +3165,7 @@ public abstract class AbsSwipeUpHandler<
+      * Applies the transform on the recents animation
+      */
+     protected void applyScrollAndTransform() {
++        if (mAviumMiniHandoffStarted) return;
+         // No need to apply any transform if there is ongoing swipe-to-home animator
+         //    swipe-to-pip handles the leash solely
+         //    swipe-to-icon animation is handled by RectFSpringAnim anim
+@@ -3286,6 +3312,8 @@ public abstract class AbsSwipeUpHandler<
+         AbsSwipeUpHandler<?, ?, ?> newHandler(GestureState gestureState, long touchTimeMs);
+     }
+ 
++    private boolean mAviumMiniHandoffStarted;
++    private boolean mAviumMiniHandoffReady;
+     private int mPendingAviumFloatTaskId = -1;
+     private final Rect mPendingAviumFloatStartBounds = new Rect();
+ 
+@@ -3309,6 +3337,10 @@ public abstract class AbsSwipeUpHandler<
+         }
+ 
+         mPendingAviumFloatTaskId = taskId;
++        captureAviumMiniStartBounds();
++    }
++
++    private void captureAviumMiniStartBounds() {
+         mPendingAviumFloatStartBounds.setEmpty();
+         if (mRemoteTargetHandles != null && mRemoteTargetHandles.length == 1) {
+             final TaskViewSimulator simulator = mRemoteTargetHandles[0].getTaskViewSimulator();
+diff --git a/quickstep/src/com/android/quickstep/util/TransformParams.java b/quickstep/src/com/android/quickstep/util/TransformParams.java
+index 716803a..7aa038d 100644
+--- a/quickstep/src/com/android/quickstep/util/TransformParams.java
++++ b/quickstep/src/com/android/quickstep/util/TransformParams.java
+@@ -131,6 +131,11 @@ public class TransformParams {
+         return this;
+     }
+ 
++    /** Fence for draining queued RenderThread surface updates before a task handoff. */
++    public com.android.quickstep.RemoteAnimationTargets.ReleaseCheck getSyncTransactionReleaseCheck() {
++        return mSyncTransactionApplier;
++    }
++
+     /**
+      * Sets the SyncRtSurfaceTransactionApplierCompat that will apply the SurfaceParams that
+      * are computed based on these TransformParams.

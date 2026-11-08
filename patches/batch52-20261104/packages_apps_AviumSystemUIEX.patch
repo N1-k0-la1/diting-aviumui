@@ -1,0 +1,107 @@
+diff --git a/app/src/main/java/org/avium/systemuiex/ui/HomeScreen.kt b/app/src/main/java/org/avium/systemuiex/ui/HomeScreen.kt
+index 8e508a9..391d678 100644
+--- a/app/src/main/java/org/avium/systemuiex/ui/HomeScreen.kt
++++ b/app/src/main/java/org/avium/systemuiex/ui/HomeScreen.kt
+@@ -70,7 +70,7 @@ fun HomeScreen(
+         )
+     }
+ 
+-    var gestureAreaWidth by remember { mutableStateOf(20f) }
++    var gestureAreaWidth by remember { mutableStateOf(30f) }
+     var gestureAreaHeight by remember { mutableStateOf(20f) }
+ 
+ 
+@@ -237,8 +237,11 @@ fun HomeScreen(
+                 value = gestureAreaWidth,
+                 valueRange = 20f..100f,
+                 onValueChange = { value ->
+-                    gestureAreaWidth = value
+-                    PreferenceHelper.setGestureAreaWidth(context, value)
++                    gestureAreaWidth = if (PreferenceHelper.setGestureAreaWidth(context, value)) {
++                        value
++                    } else {
++                        PreferenceHelper.getGestureAreaWidth(context, 30f)
++                    }
+                 }
+             )
+ 
+@@ -247,8 +250,11 @@ fun HomeScreen(
+                 value = gestureAreaHeight,
+                 valueRange = 20f..100f,
+                 onValueChange = { value ->
+-                    gestureAreaHeight = value
+-                    PreferenceHelper.setGestureAreaHeight(context, value)
++                    gestureAreaHeight = if (PreferenceHelper.setGestureAreaHeight(context, value)) {
++                        value
++                    } else {
++                        PreferenceHelper.getGestureAreaHeight(context, 20f)
++                    }
+                 }
+             )
+ 
+diff --git a/app/src/main/res/values-zh-rHK/gesture_numeric_controls.xml b/app/src/main/res/values-zh-rHK/gesture_numeric_controls.xml
+new file mode 100644
+index 0000000..a4488f4
+--- /dev/null
++++ b/app/src/main/res/values-zh-rHK/gesture_numeric_controls.xml
+@@ -0,0 +1,12 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="gesture_percent_edit_description">修改%1$s，目前%2$s</string>
++    <string name="gesture_percent_reset_description">將%1$s恢復為預設100%%</string>
++    <string name="gesture_percent_info_description">查看%1$s的計算說明</string>
++    <string name="gesture_percent_save_failed">手勢尺寸未能生效，已保留原值。</string>
++    <string name="gesture_percent_range">輸入%1$s%%至%2$s%%，100%%為預設值。</string>
++    <string name="gesture_percent_calculation">100%%對應原始預設尺寸%1$s dp。百分比＝實際尺寸÷預設尺寸×100。目前實際尺寸：%2$s dp（%3$s）。物理範圍仍為20–100 dp，並非佔屏幕寬高的百分比。點按重設恢復100%%；點按百分比可輸入數值。</string>
++    <string name="popup_tap_action_close">關閉小窗（轉入背景）</string>
++    <string name="popup_tap_action_stop">關閉小窗（結束應用程序）</string>
++</resources>
+diff --git a/app/src/main/res/values-zh-rHK/mini_window_related.xml b/app/src/main/res/values-zh-rHK/mini_window_related.xml
+new file mode 100644
+index 0000000..550e914
+--- /dev/null
++++ b/app/src/main/res/values-zh-rHK/mini_window_related.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Copyright (C) 2026 The AviumUI Project; SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_related_settings">你可能還在找</string>
++    <string name="mini_window_controls_settings">小窗大小與控制設定</string>
++    <string name="mini_window_controls_summary">視窗大小、縮放條、透明度與窗外點按行為</string>
++</resources>
+diff --git a/app/src/main/res/values-zh-rHK/mini_window_tap_help.xml b/app/src/main/res/values-zh-rHK/mini_window_tap_help.xml
+new file mode 100644
+index 0000000..2d78094
+--- /dev/null
++++ b/app/src/main/res/values-zh-rHK/mini_window_tap_help.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_tap_action_help">單擊和雙擊動作作用於展開小窗底部的控制條。快速連點兩次即可雙擊；單擊會稍候，以免與雙擊衝突。縮略小窗仍為單擊展開。「轉為全螢幕」繼續使用應用；「轉入背景」保留應用執行；「結束應用程序」會停止目前程序和背景服務，保留應用資料；之後系統工作仍可能再次喚起應用。受保護元件只轉入背景。</string>
++</resources>
+diff --git a/app/src/main/res/values-zh-rHK/strings.xml b/app/src/main/res/values-zh-rHK/strings.xml
+index a4dc823..e8880a6 100644
+--- a/app/src/main/res/values-zh-rHK/strings.xml
++++ b/app/src/main/res/values-zh-rHK/strings.xml
+@@ -63,4 +63,19 @@
+     <string name="private_space_settings_hint">請在系統安全設定中開啟「私人空間」完成建立。</string>
+     <string name="private_space_lock">鎖定</string>
+     <string name="private_space_lock_failed">無法鎖定私人空間，請重試。</string>
++    <string name="popup_single_tap_action_title">底部控制條單擊動作</string>
++    <string name="popup_double_tap_action_title">底部控制條雙擊動作</string>
++    <string name="popup_tap_action_pip">縮成角落小窗</string>
++    <string name="popup_tap_action_exit">轉為全螢幕</string>
++    <string name="popup_tap_action_none">無動作</string>
++    <string-array name="popup_tap_action_entries">
++        <item>@string/popup_tap_action_pip</item>
++        <item>@string/popup_tap_action_exit</item>
++        <item>@string/popup_tap_action_none</item>
++        <item>@string/popup_tap_action_close</item>
++        <item>@string/popup_tap_action_stop</item>
++    </string-array>
++    <string-array name="popup_tap_action_values">
++        <item>0</item><item>1</item><item>2</item><item>3</item><item>4</item>
++    </string-array>
+ </resources>

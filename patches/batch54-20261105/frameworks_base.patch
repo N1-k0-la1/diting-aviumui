@@ -1,0 +1,179 @@
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java b/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
+index 4b11d01d4..95a98c700 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
+@@ -1084,6 +1084,10 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+                     if (isMiniWindowHandoff(info, mFinishMiniWindowTask.mToken)) {
+                         prependMiniWindowCleanup(startT, mFinishTransaction,
+                                 mPendingFinishTransaction);
++                        // Core has an independent cleanup transaction which
++                        // detaches the old root at finishTransition(). Merely
++                        // moving Shell's cleanup into startT does not fence it.
++                        mTransitions.deferRecentsCoreFinishUntilMiniStart(mTransition, startT);
+                     }
+                     onFinishInner(null /* wct */);
+                     return;
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/transition/Transitions.java b/libs/WindowManager/Shell/src/com/android/wm/shell/transition/Transitions.java
+index 5801f0494..621dce62e 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/transition/Transitions.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/transition/Transitions.java
+@@ -104,6 +104,7 @@ import com.android.wm.shell.transition.tracing.PerfettoTransitionTracer;
+ import com.android.wm.shell.transition.tracing.TransitionTracer;
+ 
+ import java.io.PrintWriter;
++import java.util.ArrayDeque;
+ import java.util.ArrayList;
+ import java.util.Arrays;
+ import java.util.concurrent.Executor;
+@@ -261,6 +262,7 @@ public class Transitions implements RemoteCallable<Transitions>,
+         TransitionInfo mInfo;
+         SurfaceControl.Transaction mStartT;
+         SurfaceControl.Transaction mFinishT;
++        FinishCommitGate mCoreFinishGate;
+ 
+         /** Ordered list of transitions which have been merged into this one. */
+         private ArrayList<ActiveTransition> mMerged;
+@@ -293,11 +295,89 @@ public class Transitions implements RemoteCallable<Transitions>,
+         /** The currently playing transition in this track. */
+         ActiveTransition mActiveTransition = null;
+ 
++        // Core finish order must survive a zero-duration/aborted successor too.
++        final FinishCommitQueue mCoreFinishQueue = new FinishCommitQueue();
++
+         boolean isIdle() {
+             return mActiveTransition == null && mReadyTransitions.isEmpty();
+         }
+     }
+ 
++    /** All accesses, including transaction-commit callbacks, run on Shell main. */
++    private static final class FinishCommitGate {
++        boolean mCommitted;
++    }
++
++    private static final class FinishCommitQueue {
++        private static final class Entry {
++            final FinishCommitGate mGate;
++            final Runnable mFinish;
++
++            Entry(FinishCommitGate gate, Runnable finish) {
++                mGate = gate;
++                mFinish = finish;
++            }
++        }
++
++        private final ArrayDeque<Entry> mPending = new ArrayDeque<>();
++        private boolean mDraining;
++
++        void enqueue(FinishCommitGate gate, Runnable finish) {
++            mPending.addLast(new Entry(gate, finish));
++            drain();
++        }
++
++        void committed(FinishCommitGate gate) {
++            gate.mCommitted = true;
++            drain();
++        }
++
++        boolean isEmpty() {
++            return mPending.isEmpty() && !mDraining;
++        }
++
++        private void drain() {
++            if (mDraining) return;
++            mDraining = true;
++            try {
++                while (!mPending.isEmpty()) {
++                    final Entry next = mPending.peekFirst();
++                    if (next.mGate != null && !next.mGate.mCommitted) return;
++                    mPending.removeFirst();
++                    next.mFinish.run();
++                }
++            } finally {
++                mDraining = false;
++            }
++        }
++    }
++
++    /**
++     * A recents-to-mini handoff transfers old finish operations into the next
++     * start transaction. Shell must advance the track so that start can run,
++     * but Core must not detach the old transition root before it commits.
++     * No timer or animation-duration delay is involved.
++     */
++    public void deferRecentsCoreFinishUntilMiniStart(IBinder recents,
++            SurfaceControl.Transaction miniStart) {
++        mMainExecutor.assertCurrentThread();
++        final ActiveTransition active = mKnownTransitions.get(recents);
++        if (active == null || active.mInfo == null || miniStart == null
++                || active.mInfo.getType() != TRANSIT_START_RECENTS_TRANSITION) return;
++        final int trackId = active.getTrack();
++        if (trackId < 0 || trackId >= mTracks.size()) return;
++        final Track track = mTracks.get(trackId);
++        if (track.mActiveTransition != active || active.mCoreFinishGate != null) return;
++        final FinishCommitGate gate = new FinishCommitGate();
++        active.mCoreFinishGate = gate;
++        miniStart.addTransactionCommittedListener(mMainExecutor, () -> {
++            track.mCoreFinishQueue.committed(gate);
++            // A zero-duration or aborted successor can leave the animation track
++            // idle before Core finishes. Wake run-when-idle only after cleanup.
++            processReadyQueue(track);
++        });
++    }
++
+     /** All transitions that we have created, but not yet finished. */
+     private final ArrayMap<IBinder, ActiveTransition> mKnownTransitions = new ArrayMap<>();
+ 
+@@ -890,8 +970,15 @@ public class Transitions implements RemoteCallable<Transitions>,
+         return !mReadyDuringSync.isEmpty() || !areTracksIdle();
+     }
+ 
++    private boolean areCoreFinishesComplete() {
++        for (int i = 0; i < mTracks.size(); ++i) {
++            if (!mTracks.get(i).mCoreFinishQueue.isEmpty()) return false;
++        }
++        return true;
++    }
++
+     private boolean isIdle() {
+-        return mPendingTransitions.isEmpty() && !isAnimating();
++        return mPendingTransitions.isEmpty() && !isAnimating() && areCoreFinishesComplete();
+     }
+ 
+     void processReadyQueue(Track track) {
+@@ -908,7 +995,7 @@ public class Transitions implements RemoteCallable<Transitions>,
+                             // Hit a sync or sleep, so stop dispatching.
+                             if (!success) break;
+                         }
+-                    } else if (mPendingTransitions.isEmpty()) {
++                    } else if (mPendingTransitions.isEmpty() && areCoreFinishesComplete()) {
+                         ProtoLog.v(WM_SHELL_TRANSITIONS, "All active transition "
+                                 + "animations finished");
+                         mKnownTransitions.clear();
+@@ -1224,13 +1311,22 @@ public class Transitions implements RemoteCallable<Transitions>,
+         }
+         // Now perform all the finish callbacks (starting with the playing one and then all the
+         // transitions merged into it).
+-        releaseSurfaces(active.mInfo);
+-        mOrganizer.finishTransition(active.mToken, wct);
+-        if (active.mMerged != null) {
+-            for (int iM = 0; iM < active.mMerged.size(); ++iM) {
+-                ActiveTransition merged = active.mMerged.get(iM);
++        // Keep both the SurfaceControl references and Core's unconditional
++        // root-detach cleanup alive until the incoming start has committed.
++        // Shell bookkeeping below still advances immediately, allowing that
++        // start (or an abort/merge which applies it) to submit without deadlock.
++        final ArrayList<ActiveTransition> mergedForCore = active.mMerged == null
++                ? new ArrayList<>() : new ArrayList<>(active.mMerged);
++        track.mCoreFinishQueue.enqueue(active.mCoreFinishGate, () -> {
++            releaseSurfaces(active.mInfo);
++            mOrganizer.finishTransition(active.mToken, wct);
++            for (ActiveTransition merged : mergedForCore) {
+                 mOrganizer.finishTransition(merged.mToken, null /* wct */);
+                 releaseSurfaces(merged.mInfo);
++            }
++        });
++        if (active.mMerged != null) {
++            for (ActiveTransition merged : active.mMerged) {
+                 mKnownTransitions.remove(merged.mToken);
+             }
+             active.mMerged.clear();

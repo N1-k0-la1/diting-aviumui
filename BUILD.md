@@ -1,8 +1,8 @@
-# batch38 · 2026-10-26 源码与构建
+# batch59 · 2026-11-08 源码与构建
 
-当前113份有序补丁覆盖35个定制项目。固定清单为1187个基础项目及3个可选GMS项目。
+当前174份有序补丁覆盖37个定制项目。固定清单为1187个基础项目及3个可选GMS项目。
 GMS与Vanilla源于同一冻结，均通过整包构建、签名、实际镜像/OTA/payload、组件和Windows回读审核。
-[源码清单](patch-series.json) · [本批成品与输入身份](docs/releases/batch38-20261026/ARTIFACTS.json)。
+[源码清单](patch-series.json) · [本批成品与输入身份](docs/releases/batch59-20261108/ARTIFACTS.json)。
 
 ## 获取固定源码
 
@@ -78,7 +78,7 @@ GMS使用WITH_GMS=true，并提前同步可选依赖。envsetup按上游规则�
 遵循 [AOSP release signing](https://source.android.com/docs/core/ota/sign_builds) 与实际otatools帮助，完成实际OTA/payload、分区镜像、组件及最终复制文件回读。
 维护者密钥不分发。签名、时间和环境不同，公开者的构建不会与维护者发布包字节一致。
 
-113份补丁已在临时Git索引按序重放，覆盖35个定制项目；这不等于另做一次从零同步全编或完整硬件验收。
+174份补丁已在临时Git索引按序重放，覆盖37个定制项目；这不等于另做一次从零同步全编或完整硬件验收。
 维护者12T Pro GMS测试暂未发现问题；Vanilla、K50U、LHDC耳机及长期组合需独立验证，详见 [验证范围](README.md)。
 
 ## 主机回归

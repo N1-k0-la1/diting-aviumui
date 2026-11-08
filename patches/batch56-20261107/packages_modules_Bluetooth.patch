@@ -1,0 +1,61 @@
+diff --git a/android/app/src/com/android/bluetooth/avrcp/AvrcpVolumeManager.java b/android/app/src/com/android/bluetooth/avrcp/AvrcpVolumeManager.java
+index 70360a5..29907b1 100644
+--- a/android/app/src/com/android/bluetooth/avrcp/AvrcpVolumeManager.java
++++ b/android/app/src/com/android/bluetooth/avrcp/AvrcpVolumeManager.java
+@@ -209,8 +209,18 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
+         mNativeInterface = nativeInterface;
+         mDeviceMaxVolume = mAudioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+         mLegacySafeMediaVolume = SystemProperties.getInt(CONFIG_SAFE_MEDIA_VOLUME_PROP, -1);
+-        final int legacyMax = SystemProperties.getInt("ro.config.media_vol_steps", 15);
+-        mLegacyMediaMax = legacyMax > 0 && legacyMax <= 1000 ? legacyMax : 15;
++        int queriedLegacyMax = 0;
++        try {
++            // This device-private capability uses the existing module-safe
++            // AudioManager API; null on older frameworks means "unknown".
++            final String legacyMax = mAudioManager.getProperty(
++                    "avium.audio.legacy_media_volume_max");
++            if (legacyMax != null) queriedLegacyMax = Integer.parseInt(legacyMax);
++        } catch (RuntimeException failure) {
++            Log.w(TAG, "Cannot query legacy media range; retaining untagged device indices", failure);
++        }
++        final boolean legacyMaxKnown = queriedLegacyMax > 0 && queriedLegacyMax <= 1000;
++        mLegacyMediaMax = legacyMaxKnown ? queriedLegacyMax : mDeviceMaxVolume;
+         mSafeMediaVolume = mLegacySafeMediaVolume < 0 ? -1
+                 : (int) ((long) mLegacySafeMediaVolume * mDeviceMaxVolume / mLegacyMediaMax);
+ 
+@@ -221,8 +231,7 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
+         // Load the stored volume preferences into a hash map since shared preferences are slow
+         // to poll and update. If the device has been unbonded since last start remove it from
+         // the map.
+-        final int storedMax = getVolumeMap().getInt(STORED_MAX,
+-                SystemProperties.getInt("ro.config.media_vol_steps", 15));
++        final int storedMax = getVolumeMap().getInt(STORED_MAX, mLegacyMediaMax);
+         final int priorMax = storedMax == 7 || storedMax == 15 || storedMax == 30
+                 || storedMax == mLegacyMediaMax ? storedMax : mLegacyMediaMax;
+         Map<String, ?> allKeys = getVolumeMap().getAll();
+diff --git a/android/app/src/com/android/bluetooth/hfp/HeadsetStateMachine.java b/android/app/src/com/android/bluetooth/hfp/HeadsetStateMachine.java
+index 0deb87a..3ad50b2 100644
+--- a/android/app/src/com/android/bluetooth/hfp/HeadsetStateMachine.java
++++ b/android/app/src/com/android/bluetooth/hfp/HeadsetStateMachine.java
+@@ -1218,6 +1218,9 @@ class HeadsetStateMachine extends StateMachine {
+                 max = currentMax;
+                 index = am.getStreamVolume(stream);
+             }
++            // A headset-origin VGS mapped to this same UI bucket must not echo
++            // a differently rounded VGS back to the headset (notably the 7-step UI).
++            if (fromHfpVolume(mSpeakerVolume, max) == index) return;
+             int volumeValue = toHfpVolume(index, max);
+             stateLogD(
+                     "processIntentScoVolume: mSpeakerVolume="
+@@ -1835,8 +1838,9 @@ class HeadsetStateMachine extends StateMachine {
+     @VisibleForTesting
+     static int fromHfpVolume(int index, int max) {
+         if (max <= 0) max = HFP_VOLUME_MAX;
+-        return (int) (((long) Math.max(0, Math.min(HFP_VOLUME_MAX, index)) * max
+-                + HFP_VOLUME_MAX / 2) / HFP_VOLUME_MAX);
++        final int clamped = Math.max(0, Math.min(HFP_VOLUME_MAX, index));
++        final int mapped = (int) (((long) clamped * max + HFP_VOLUME_MAX / 2) / HFP_VOLUME_MAX);
++        return clamped > 0 ? Math.max(1, mapped) : 0;
+     }
+ 
+     private void setAudioParameters() {

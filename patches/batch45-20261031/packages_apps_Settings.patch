@@ -1,0 +1,63 @@
+diff --git a/res/values-zh-rCN/mini_window_outside_tap.xml b/res/values-zh-rCN/mini_window_outside_tap.xml
+new file mode 100644
+index 0000000..7634c53
+--- /dev/null
++++ b/res/values-zh-rCN/mini_window_outside_tap.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Copyright (C) 2026 The AviumUI Project; SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_outside_tap_title">点击小窗外部时</string>
++    <string-array name="mini_window_outside_tap_entries">
++        <item>保持小窗状态</item><item>缩小全部小窗</item>
++    </string-array>
++</resources>
+diff --git a/res/values/mini_window_outside_tap.xml b/res/values/mini_window_outside_tap.xml
+new file mode 100644
+index 0000000..68f5f2f
+--- /dev/null
++++ b/res/values/mini_window_outside_tap.xml
+@@ -0,0 +1,12 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Copyright (C) 2026 The AviumUI Project; SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_outside_tap_title">Tap outside mini windows</string>
++    <string-array name="mini_window_outside_tap_entries">
++        <item>Keep mini windows open</item>
++        <item>Collapse all mini windows</item>
++    </string-array>
++    <string-array name="mini_window_outside_tap_values" translatable="false">
++        <item>0</item><item>1</item>
++    </string-array>
++</resources>
+diff --git a/res/xml/mini_window_controls.xml b/res/xml/mini_window_controls.xml
+index 323e8b6..5a4fd69 100644
+--- a/res/xml/mini_window_controls.xml
++++ b/res/xml/mini_window_controls.xml
+@@ -3,6 +3,12 @@
+ <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+     xmlns:settings="http://schemas.android.com/apk/res-auto"
+     android:title="@string/mini_window_controls_title">
++    <ListPreference android:key="avium_mini_outside_tap"
++        android:title="@string/mini_window_outside_tap_title"
++        android:entries="@array/mini_window_outside_tap_entries"
++        android:entryValues="@array/mini_window_outside_tap_values"
++        android:defaultValue="0" android:persistent="false"
++        settings:controller="com.android.settings.display.MiniWindowControlPreferenceController" />
+     <PreferenceCategory android:title="@string/mini_window_size_category">
+         <com.android.settings.widget.SeekBarPreference
+             android:key="avium_mini_default_scale" android:title="@string/mini_window_default_scale"
+diff --git a/src/com/android/settings/display/MiniWindowControlPreferenceController.java b/src/com/android/settings/display/MiniWindowControlPreferenceController.java
+index 2c5a7d9..412b630 100644
+--- a/src/com/android/settings/display/MiniWindowControlPreferenceController.java
++++ b/src/com/android/settings/display/MiniWindowControlPreferenceController.java
+@@ -21,7 +21,8 @@ public class MiniWindowControlPreferenceController extends BasePreferenceControl
+     private boolean isCorner() { return PopUpSettingsHelper.MINI_RESIZE_CORNER.equals(getPreferenceKey()); }
+     private boolean isScale() { return PopUpSettingsHelper.MINI_DEFAULT_SCALE.equals(getPreferenceKey()); }
+     private int min() { return isScale() ? 70 : 0; }
+-    private int max() { return isCorner() ? 3 : isScale() ? 130 : 100; }
++    private int max() { return PopUpSettingsHelper.MINI_OUTSIDE_TAP.equals(getPreferenceKey())
++            ? 1 : isCorner() ? 3 : isScale() ? 130 : 100; }
+     @Override public void displayPreference(PreferenceScreen screen) {
+         super.displayPreference(screen);
+         final Preference preference = screen.findPreference(getPreferenceKey());

@@ -1,0 +1,111 @@
+diff --git a/android/app/src/com/android/bluetooth/hfp/HeadsetService.java b/android/app/src/com/android/bluetooth/hfp/HeadsetService.java
+index a33d313..1848bb4 100644
+--- a/android/app/src/com/android/bluetooth/hfp/HeadsetService.java
++++ b/android/app/src/com/android/bluetooth/hfp/HeadsetService.java
+@@ -250,7 +250,6 @@ public class HeadsetService extends ConnectableProfile {
+     }
+ 
+     private void initializeDeviceAbsoluteVolumeBehavior(BluetoothDevice device) {
+-        AudioManager audioManager = mSystemInterface.getAudioManager();
+         AudioDeviceAttributes attributes =
+                 new AudioDeviceAttributes(
+                         AudioDeviceAttributes.ROLE_OUTPUT,
+@@ -259,13 +258,13 @@ public class HeadsetService extends ConnectableProfile {
+         VolumeInfo volumeInfo =
+                 new VolumeInfo.Builder(AudioManager.STREAM_VOICE_CALL)
+                         .setMaxVolumeIndex(
+-                                audioManager.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL))
++                                HeadsetStateMachine.HFP_VOLUME_MAX)
+                         .setMinVolumeIndex(0)
+                         .build();
+         VolumeInfo volumeInfoAssistant =
+                 new VolumeInfo.Builder(AudioManager.STREAM_ASSISTANT)
+                         .setMaxVolumeIndex(
+-                                audioManager.getStreamMaxVolume(AudioManager.STREAM_ASSISTANT))
++                                HeadsetStateMachine.HFP_VOLUME_MAX)
+                         .setMinVolumeIndex(0)
+                         .build();
+         mSystemInterface
+diff --git a/android/app/src/com/android/bluetooth/hfp/HeadsetStateMachine.java b/android/app/src/com/android/bluetooth/hfp/HeadsetStateMachine.java
+index 8978797..0deb87a 100644
+--- a/android/app/src/com/android/bluetooth/hfp/HeadsetStateMachine.java
++++ b/android/app/src/com/android/bluetooth/hfp/HeadsetStateMachine.java
+@@ -1205,7 +1205,20 @@ class HeadsetStateMachine extends StateMachine {
+         abstract void processAudioEvent(int state);
+ 
+         void processIntentScoVolume(Intent intent, BluetoothDevice device) {
+-            int volumeValue = intent.getIntExtra(AudioManager.EXTRA_VOLUME_STREAM_VALUE, 0);
++            // This legacy notification can wait across a range switch. Read the
++            // current value/range instead of interpreting an old queued UI index.
++            AudioManager am = mSystemInterface.getAudioManager();
++            int stream = android.media.audio.Flags.deprecateStreamBtSco()
++                    ? AudioManager.STREAM_VOICE_CALL : AudioManager.STREAM_BLUETOOTH_SCO;
++            if (intent.getIntExtra(AudioManager.EXTRA_VOLUME_STREAM_TYPE, stream) != stream) return;
++            int max = am.getStreamMaxVolume(stream);
++            int index = am.getStreamVolume(stream);
++            int currentMax = am.getStreamMaxVolume(stream);
++            if (currentMax != max) {
++                max = currentMax;
++                index = am.getStreamVolume(stream);
++            }
++            int volumeValue = toHfpVolume(index, max);
+             stateLogD(
+                     "processIntentScoVolume: mSpeakerVolume="
+                             + mSpeakerVolume
+@@ -1219,6 +1232,9 @@ class HeadsetStateMachine extends StateMachine {
+         }
+ 
+         void processScoVolume(int volumeValue, BluetoothDevice device) {
++            // Device-volume callbacks have already been rescaled to our advertised
++            // fixed protocol range; they must not be rescaled a second time.
++            volumeValue = Math.max(0, Math.min(HFP_VOLUME_MAX, volumeValue));
+             stateLogD(
+                     "processScoVolume: mSpeakerVolume="
+                             + mSpeakerVolume
+@@ -1808,6 +1824,21 @@ class HeadsetStateMachine extends StateMachine {
+         }
+     }
+ 
++    static final int HFP_VOLUME_MAX = 15;
++
++    @VisibleForTesting
++    static int toHfpVolume(int index, int max) {
++        if (max <= 0) max = HFP_VOLUME_MAX;
++        return (int) (((long) Math.max(0, Math.min(max, index)) * HFP_VOLUME_MAX + max / 2) / max);
++    }
++
++    @VisibleForTesting
++    static int fromHfpVolume(int index, int max) {
++        if (max <= 0) max = HFP_VOLUME_MAX;
++        return (int) (((long) Math.max(0, Math.min(HFP_VOLUME_MAX, index)) * max
++                + HFP_VOLUME_MAX / 2) / HFP_VOLUME_MAX);
++    }
++
+     private void setAudioParameters() {
+         if (mSystemInterface.isScoManagedByAudioEnabled()) {
+             Log.i(TAG, "isScoManagedByAudio enabled, do not setAudioParameters");
+@@ -1941,6 +1972,7 @@ class HeadsetStateMachine extends StateMachine {
+             return;
+         }
+         if (volumeType == HeadsetHalConstants.VOLUME_TYPE_SPK) {
++            volume = Math.max(0, Math.min(HFP_VOLUME_MAX, volume));
+             mSpeakerVolume = volume;
+             boolean showVolume = SystemProperties.getBoolean(HFP_VOLUME_CONTROL_ENABLED, true);
+             int flag = showVolume && (mCurrentState == mAudioOn) ? AudioManager.FLAG_SHOW_UI : 0;
+@@ -1948,10 +1980,12 @@ class HeadsetStateMachine extends StateMachine {
+                     android.media.audio.Flags.deprecateStreamBtSco()
+                             ? AudioManager.STREAM_VOICE_CALL
+                             : AudioManager.STREAM_BLUETOOTH_SCO;
+-            int currentVol = mSystemInterface.getAudioManager().getStreamVolume(volStream);
+-            if (volume != currentVol) {
+-                log("Setting stream volume " + volume);
+-                mSystemInterface.getAudioManager().setStreamVolume(volStream, volume, flag);
++            AudioManager am = mSystemInterface.getAudioManager();
++            int targetVolume = fromHfpVolume(volume, am.getStreamMaxVolume(volStream));
++            int currentVol = am.getStreamVolume(volStream);
++            if (targetVolume != currentVol) {
++                log("Setting stream volume " + targetVolume);
++                am.setStreamVolume(volStream, targetVolume, flag);
+             }
+         } else if (volumeType == HeadsetHalConstants.VOLUME_TYPE_MIC) {
+             if (Flags.microphoneMuteStatusSync()) {

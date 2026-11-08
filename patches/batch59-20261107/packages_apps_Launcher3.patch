@@ -1,0 +1,83 @@
+diff --git a/quickstep/src/com/android/launcher3/QuickstepTransitionManager.java b/quickstep/src/com/android/launcher3/QuickstepTransitionManager.java
+index 52a4c17..79ef56b 100644
+--- a/quickstep/src/com/android/launcher3/QuickstepTransitionManager.java
++++ b/quickstep/src/com/android/launcher3/QuickstepTransitionManager.java
+@@ -340,11 +340,29 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
+                 mMiniTaskRefreshPending = false;
+                 if (mMiniTaskCacheDestroyed) return;
+                 mMiniLaunchTasks = result;
++                updateMiniWindowBlurPause(result);
+                 if (generation != mMiniTaskRefreshGeneration) refreshMiniLaunchTasks();
+             });
+         });
+     }
+ 
++    /**
++     * Mini windows float above Launcher. Every frame of their animations makes SurfaceFlinger
++     * recompose Launcher's full-screen background blur on the GPU (measured ~20 ms per frame in
++     * Recents), so suspend the window blur while any visible mini exists on this display.
++     */
++    private void updateMiniWindowBlurPause(List<ActivityManager.RunningTaskInfo> tasks) {
++        boolean visibleMini = false;
++        for (ActivityManager.RunningTaskInfo task : tasks) {
++            if (task.isVisible && task.displayId == mLauncher.getDisplayId()
++                    && WindowConfiguration.isMiniExtWindowMode(task.getWindowingMode())) {
++                visibleMini = true;
++                break;
++            }
++        }
++        mLauncher.getDepthController().pauseBlursForMiniWindows(visibleMini);
++    }
++
+     private final SystemUiProxy mSystemUiProxy;
+ 
+     public QuickstepTransitionManager(QuickstepLauncher launcher) {
+diff --git a/quickstep/src/com/android/quickstep/util/BaseDepthController.java b/quickstep/src/com/android/quickstep/util/BaseDepthController.java
+index 4e223ea..51f0772 100644
+--- a/quickstep/src/com/android/quickstep/util/BaseDepthController.java
++++ b/quickstep/src/com/android/quickstep/util/BaseDepthController.java
+@@ -113,6 +113,9 @@ public class BaseDepthController {
+     /** Pause blur but allow transparent, can be used when launch something behind the Launcher. */
+     protected boolean mPauseBlurs;
+ 
++    /** Mini windows are visible above Launcher; kept separate from transient animation pauses. */
++    private boolean mPauseBlursForMiniWindows;
++
+     /**
+      * Last blur value, in pixels, that was applied.
+      */
+@@ -189,6 +192,15 @@ public class BaseDepthController {
+         applyDepthAndBlur();
+     }
+ 
++    /** Suspends window blur while mini windows are visible; independent of pauseBlursOnWindows. */
++    public void pauseBlursForMiniWindows(boolean pause) {
++        if (mPauseBlursForMiniWindows == pause) {
++            return;
++        }
++        mPauseBlursForMiniWindows = pause;
++        applyDepthAndBlur();
++    }
++
+     protected void onInvalidSurface() { }
+ 
+     protected void applyDepthAndBlur() {
+@@ -234,7 +246,8 @@ public class BaseDepthController {
+         }
+         mWaitingOnSurfaceValidity = false;
+         boolean hasOpaqueBg = mLauncher.getScrimView().isFullyOpaque();
+-        boolean isSurfaceOpaque = !mHasContentBehindLauncher && hasOpaqueBg && !mPauseBlurs;
++        boolean pauseBlurs = mPauseBlurs || mPauseBlursForMiniWindows;
++        boolean isSurfaceOpaque = !mHasContentBehindLauncher && hasOpaqueBg && !pauseBlurs;
+ 
+         float blurAmount = mapDepthToBlur(depth);
+         SurfaceControl blurSurface =
+@@ -242,7 +255,7 @@ public class BaseDepthController {
+                         : mBaseSurface;
+ 
+         int previousBlur = mCurrentBlur;
+-        int newBlur = mCrossWindowBlursEnabled && !hasOpaqueBg && !mPauseBlurs ? (int) (blurAmount
++        int newBlur = mCrossWindowBlursEnabled && !hasOpaqueBg && !pauseBlurs ? (int) (blurAmount
+                 * mMaxBlurRadius) : 0;
+         int delta = Math.abs(newBlur - previousBlur);
+         if (skipSimilarBlur && delta < Utilities.dpToPx(1) && newBlur != 0 && previousBlur != 0

@@ -1,0 +1,175 @@
+diff --git a/services/core/java/com/android/server/wm/MiniWindowRotationPolicy.java b/services/core/java/com/android/server/wm/MiniWindowRotationPolicy.java
+index 9223a804a..399ae8128 100644
+--- a/services/core/java/com/android/server/wm/MiniWindowRotationPolicy.java
++++ b/services/core/java/com/android/server/wm/MiniWindowRotationPolicy.java
+@@ -3,7 +3,7 @@
+  */
+ package com.android.server.wm;
+ 
+-/** Center-pivot rotation followed by relocation; no window-manager state or surface ownership. */
++/** Center-pivot rotation combined with relocation; no window-manager state or surface ownership. */
+ final class MiniWindowRotationPolicy {
+     static final class Pose {
+         float a, b, c, d, x, y, left, top, right, bottom;
+@@ -18,31 +18,25 @@ final class MiniWindowRotationPolicy {
+             int width, int height, float fromScaleX, float fromScaleY, float toScale,
+             float fromDegrees, float progress, float left, float top, float right, float bottom,
+             Pose out) {
+-        final float turn = ease(progress * 2f);
+-        final float move = ease((progress - .5f) * 2f);
+-        final double angle = Math.toRadians(fromDegrees * (1f - turn));
+-        final float availableFromWidth = 2f * Math.min(fromX - left, right - fromX);
+-        final float availableFromHeight = 2f * Math.min(fromY - top, bottom - fromY);
++        // Turn, rescale and relocate in one motion. A turn followed by a separate long
++        // slide reads as the window dropping and then springing back after rotation.
++        final float t = ease(progress);
++        final double angle = Math.toRadians(fromDegrees * (1f - t));
+         final boolean bounded = right > left && bottom > top
+-                && availableFromWidth > 0f && availableFromHeight > 0f
++                && fromX > left && fromX < right && fromY > top && fromY < bottom
+                 && toX > left && toX < right && toY > top && toY < bottom;
+-        final float turnEndScale = bounded ? Math.min(toScale, Math.min(
+-                availableFromWidth / width, availableFromHeight / height)) : toScale;
+-        final float turnSx = fromScaleX + (turnEndScale - fromScaleX) * turn;
+-        final float turnSy = fromScaleY + (turnEndScale - fromScaleY) * turn;
+-        final float sx = turnSx + (toScale - turnSx) * move;
+-        final float sy = turnSy + (toScale - turnSy) * move;
+-        final float cx = fromX + (toX - fromX) * move;
+-        final float cy = fromY + (toY - fromY) * move;
++        final float sx = fromScaleX + (toScale - fromScaleX) * t;
++        final float sy = fromScaleY + (toScale - fromScaleY) * t;
++        final float cx = fromX + (toX - fromX) * t;
++        final float cy = fromY + (toY - fromY) * t;
+         out.a = (float) Math.cos(angle) * sx;
+         out.b = -(float) Math.sin(angle) * sy;
+         out.c = (float) Math.sin(angle) * sx;
+         out.d = (float) Math.cos(angle) * sy;
+         if (bounded) {
+             // A quarter-turn's endpoints may fit while its diagonal does not.
+-            // Scale continuously around the same center rather than translating
+-            // or clipping the card part-way through the turn. The following
+-            // relocation interpolates between two fitting upright rectangles.
++            // Scale continuously around the moving center rather than translating
++            // or clipping the card part-way through the turn.
+             final float extentWidth = Math.abs(out.a) * width + Math.abs(out.b) * height;
+             final float extentHeight = Math.abs(out.c) * width + Math.abs(out.d) * height;
+             final float fit = Math.min(1f, Math.min(
+diff --git a/services/core/java/com/android/server/wm/PopUpAnimationController.java b/services/core/java/com/android/server/wm/PopUpAnimationController.java
+index fb564d63b..cfc1814bb 100644
+--- a/services/core/java/com/android/server/wm/PopUpAnimationController.java
++++ b/services/core/java/com/android/server/wm/PopUpAnimationController.java
+@@ -975,9 +975,9 @@ class PopUpAnimationController {
+             }
+         };
+         if (startTransaction != null) {
+-            // WM's traversal/sync transaction may reach SF after animation-thread
+-            // frames. Start only once its initial pose is committed, otherwise a
+-            // late start transaction rewinds a partially rotated mini to 90 deg.
++            // The caller's transaction carries the initial pose (for rotation, the
++            // transition start transaction with the display flip). Animation-thread
++            // frames applied before it commits would be rewound by it.
+             // Reserve the generation above immediately: cancellation/replacement
+             // while waiting must also invalidate this committed callback.
+             startTransaction.addTransactionCommittedListener(
+diff --git a/services/core/java/com/android/server/wm/PopUpWindowController.java b/services/core/java/com/android/server/wm/PopUpWindowController.java
+index 28cc36af8..605737029 100644
+--- a/services/core/java/com/android/server/wm/PopUpWindowController.java
++++ b/services/core/java/com/android/server/wm/PopUpWindowController.java
+@@ -213,6 +213,18 @@ public class PopUpWindowController {
+         }
+     }
+ 
++    /**
++     * Called under the WM lock with a rotation transition's start transaction. Shell applies it
++     * together with the display projection change, so a mini's rotation start pose must go here.
++     */
++    void onDisplayRotationTransactionReady(DisplayContent dc, SurfaceControl.Transaction startT) {
++        for (Task task : TopActivityRecorder.getInstance().getMiniWindowTasks()) {
++            if (task.getDisplayContent() != dc) continue;
++            final TaskWindowSurfaceInfo info = task.mWindowContainerExt.getTaskWindowSurfaceInfo();
++            if (info != null) info.startPendingRotationPresentation(startT);
++        }
++    }
++
+     void onPrepareSurfaces(Task task, SurfaceControl.Transaction t) {
+         if (task.mWindowContainerExt.getTaskWindowSurfaceInfo() != null) {
+             task.mWindowContainerExt.getTaskWindowSurfaceInfo().onPrepareSurfaces(t);
+diff --git a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+index 5004959ee..6031303a4 100644
+--- a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
++++ b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+@@ -561,6 +561,33 @@ class TaskWindowSurfaceInfo {
+         invalidateSurfaceGeometry();
+     }
+ 
++    /**
++     * Writes the rotation start pose into {@code t} and starts the turn once {@code t} commits.
++     * Called with the rotation transition's start transaction (which also carries the display
++     * projection change), or from surface placement when no rotation transition owns the flip.
++     */
++    boolean startPendingRotationPresentation(SurfaceControl.Transaction t) {
++        final Rect from = mPendingDisplayPresentation;
++        final float rotation = mPendingDisplayRotation;
++        final Rect taskBounds = mTask.getBounds();
++        if (from == null || rotation == 0f || taskBounds.isEmpty() || mIsDragging
++                || mTask.mDisplayContent == null || mTask.mSurfaceControl == null
++                || !mTask.mSurfaceControl.isValid() || !mTask.isVisibleRequested()
++                || !mTask.getWindowConfiguration().isMiniExtWindowMode()
++                || PopUpWindowController.getInstance().isPopUpTaskExiting(mTask)) {
++            return false;
++        }
++        applyMiniRotationStart(t, mTask.mSurfaceControl, from, 0, 0);
++        mPopUpAnimationController.playMiniRotationPresentationAnimation(
++                from, getTaskWindowSurfaceBounds(), taskBounds.width(),
++                taskBounds.height(), rotation, getWindowSurfaceRealScale(),
++                new Rect(mTask.mDisplayContent.getBounds()), t);
++        updateMiniWindowInput();
++        cancelPendingDisplayPresentation();
++        invalidateSurfaceGeometry();
++        return true;
++    }
++
+     private void applyMiniRotationStart(SurfaceControl.Transaction t, SurfaceControl surface,
+             Rect from, int parentX, int parentY) {
+         final Rect bounds = mTask.getBounds();
+@@ -993,12 +1020,14 @@ class TaskWindowSurfaceInfo {
+                 // Cover the handoff frame in the same traversal that queues the
+                 // animation. No target-size frame is exposed before its start.
+                 if (rotation != 0f) {
+-                    applyMiniRotationStart(t, mTask.mSurfaceControl, from, 0, 0);
+-                    mPopUpAnimationController.playMiniRotationPresentationAnimation(
+-                            from, getTaskWindowSurfaceBounds(), taskBounds.width(),
+-                            taskBounds.height(), rotation, getWindowSurfaceRealScale(),
+-                            new Rect(mTask.mDisplayContent.getBounds()), t);
+-                    updateMiniWindowInput();
++                    // The display projection flips in the rotation transition's start
++                    // transaction. Until that transaction is ready, keep the old-basis
++                    // surface untouched; Transition hands that same transaction to
++                    // startPendingRotationPresentation. Writing here instead lands one or
++                    // more frames before or after the flip and the mini disappears.
++                    if (mTask.mTransitionController.isCollecting(mTask.mDisplayContent)) return;
++                    startPendingRotationPresentation(t);
++                    return;
+                 } else {
+                     t.setPosition(mTask.mSurfaceControl, from.left, from.top)
+                             .setScale(mTask.mSurfaceControl, fromScale, fromScale)
+diff --git a/services/core/java/com/android/server/wm/Transition.java b/services/core/java/com/android/server/wm/Transition.java
+index ef11d3fc7..f48ce5d9a 100644
+--- a/services/core/java/com/android/server/wm/Transition.java
++++ b/services/core/java/com/android/server/wm/Transition.java
+@@ -2118,6 +2118,15 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
+             if (controller != null && containsChangeFor(dc, mTargets)) {
+                 controller.setupStartTransaction(transaction);
+             }
++            // Mini windows are not transition participants, but their rotation start pose
++            // must reach SurfaceFlinger with the display projection in this transaction.
++            // Before buildFinishTransaction, so the finish state is the settled pose.
++            final ChangeInfo displayChange = mChanges.get(dc);
++            if (displayChange != null
++                    && displayChange.mRotation != dc.getWindowConfiguration().getRotation()) {
++                PopUpWindowController.getInstance().onDisplayRotationTransactionReady(
++                        dc, transaction);
++            }
+         }
+         // Use participant displays here (rather than just targets) because it's possible for
+         // there to be order changes between non-top tasks in an otherwise no-op transition.

@@ -1,0 +1,26 @@
+diff --git a/aidl/fingerprint/Session.cpp b/aidl/fingerprint/Session.cpp
+index b966c07..516ce69 100644
+--- a/aidl/fingerprint/Session.cpp
++++ b/aidl/fingerprint/Session.cpp
+@@ -247,8 +247,9 @@ ndk::ScopedAStatus Session::onContextChanged(const common::OperationContext& /*c
+     return ndk::ScopedAStatus::ok();
+ }
+ 
+-ndk::ScopedAStatus Session::onPointerCancelWithContext(const PointerContext& /*context*/) {
+-    return ndk::ScopedAStatus::ok();
++ndk::ScopedAStatus Session::onPointerCancelWithContext(const PointerContext& context) {
++    // A canceled touch has the same illumination cleanup obligation as a released finger.
++    return onPointerUp(context.pointerId);
+ }
+ 
+ ndk::ScopedAStatus Session::setIgnoreDisplayTouches(bool /*shouldIgnore*/) {
+@@ -426,6 +427,9 @@ void Session::notify(const fingerprint_msg_t* msg) {
+             int32_t vendorCode = 0;
+             Error result = VendorErrorFilter(msg->data.error, &vendorCode);
+             ALOGD("onError(%hhd, %d)", result, vendorCode);
++            if (mUdfpsHandler) {
++                mUdfpsHandler->cancel();
++            }
+             mCb->onError(result, vendorCode);
+         } break;
+         case FINGERPRINT_ACQUIRED: {

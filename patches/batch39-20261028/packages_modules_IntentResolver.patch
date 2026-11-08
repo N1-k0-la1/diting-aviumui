@@ -1,0 +1,14 @@
+diff --git a/java/res/layout/resolver_list_with_default.xml b/java/res/layout/resolver_list_with_default.xml
+index 192a598..f40907b 100644
+--- a/java/res/layout/resolver_list_with_default.xml
++++ b/java/res/layout/resolver_list_with_default.xml
+@@ -161,8 +161,8 @@
+         android:layout_height="wrap_content"
+         android:background="?android:attr/colorBackground"/>
+ 
++    <!-- Candidate lists may collapse; header and action buttons stay visible. -->
+     <TabHost
+-        app:layout_alwaysShow="true"
+         android:id="@androidprv:id/profile_tabhost"
+         android:layout_width="match_parent"
+         android:layout_height="wrap_content"

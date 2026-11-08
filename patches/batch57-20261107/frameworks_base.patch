@@ -1,0 +1,65 @@
+diff --git a/services/core/java/com/android/server/wm/PopUpAnimationController.java b/services/core/java/com/android/server/wm/PopUpAnimationController.java
+index 7616d4daa..fb564d63b 100644
+--- a/services/core/java/com/android/server/wm/PopUpAnimationController.java
++++ b/services/core/java/com/android/server/wm/PopUpAnimationController.java
+@@ -517,7 +517,8 @@ class PopUpAnimationController {
+     }
+ 
+     void playMiniRotationPresentationAnimation(Rect start, Rect end, int width,
+-            int height, float startRotation, float endScale, Rect displayBounds) {
++            int height, float startRotation, float endScale, Rect displayBounds,
++            SurfaceControl.Transaction startTransaction) {
+         final Rect from = new Rect(start), to = new Rect(end);
+         final Rect display = new Rect(displayBounds);
+         final boolean quarter = Math.abs(startRotation) == 90f;
+@@ -583,7 +584,7 @@ class PopUpAnimationController {
+                 animator.setDuration(ANIMATION_SCALE_DURATION);
+                 animator.setInterpolator(new android.view.animation.LinearInterpolator());
+                 animator.start();
+-            });
++            }, startTransaction);
+         }
+     }
+ 
+@@ -949,6 +950,11 @@ class PopUpAnimationController {
+ 
+     /** Never wait for SurfaceAnimationThread while a caller may hold the WM lock. */
+     private void runAnimationCommand(Runnable action) {
++        runAnimationCommand(action, null);
++    }
++
++    private void runAnimationCommand(Runnable action,
++            SurfaceControl.Transaction startTransaction) {
+         final int generation;
+         final Task task;
+         synchronized (mLock) {
+@@ -968,7 +974,15 @@ class PopUpAnimationController {
+                 action.run();
+             }
+         };
+-        if (mSurfaceAnimationHandler.getLooper().isCurrentThread()) {
++        if (startTransaction != null) {
++            // WM's traversal/sync transaction may reach SF after animation-thread
++            // frames. Start only once its initial pose is committed, otherwise a
++            // late start transaction rewinds a partially rotated mini to 90 deg.
++            // Reserve the generation above immediately: cancellation/replacement
++            // while waiting must also invalidate this committed callback.
++            startTransaction.addTransactionCommittedListener(
++                    mSurfaceAnimationHandler::post, command::run);
++        } else if (mSurfaceAnimationHandler.getLooper().isCurrentThread()) {
+             command.run();
+         } else {
+             mSurfaceAnimationHandler.post(command);
+diff --git a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+index b40b55f20..5004959ee 100644
+--- a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
++++ b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+@@ -997,7 +997,7 @@ class TaskWindowSurfaceInfo {
+                     mPopUpAnimationController.playMiniRotationPresentationAnimation(
+                             from, getTaskWindowSurfaceBounds(), taskBounds.width(),
+                             taskBounds.height(), rotation, getWindowSurfaceRealScale(),
+-                            new Rect(mTask.mDisplayContent.getBounds()));
++                            new Rect(mTask.mDisplayContent.getBounds()), t);
+                     updateMiniWindowInput();
+                 } else {
+                     t.setPosition(mTask.mSurfaceControl, from.left, from.top)

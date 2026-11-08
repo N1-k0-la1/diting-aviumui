@@ -13,3 +13,4 @@
 - round8fix20261016（历史总批次27）：[两版原始元数据](../../ROUND8-VARIANTS.json) · [审查记录](../../ROUND8-REVIEW-20261016.md)
 
 - batch29 · 20261019：[原发布说明](../releases/batch29-20261019/README.md) · [原文件与哈希](../releases/batch29-20261019/ARTIFACTS.json)
+- batch38 · 20261026：[原发布说明](../releases/batch38-20261026/README.md) · [原文件与哈希](../releases/batch38-20261026/ARTIFACTS.json)

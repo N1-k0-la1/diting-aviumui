@@ -1,0 +1,76 @@
+diff --git a/AndroidManifest.xml b/AndroidManifest.xml
+index 55243aa..db211c1 100644
+--- a/AndroidManifest.xml
++++ b/AndroidManifest.xml
+@@ -1686,6 +1686,15 @@
+             <meta-data android:name="com.android.settings.icon_tintable" android:value="true" />
+         </activity>
+ 
++        <activity android:name="Settings$MiniWindowControlsActivity"
++            android:label="@string/mini_window_controls_title"
++            android:exported="true">
++            <meta-data android:name="com.android.settings.FRAGMENT_CLASS"
++                android:value="com.android.settings.display.MiniWindowControls" />
++            <meta-data android:name="com.android.settings.HIGHLIGHT_MENU_KEY"
++                android:value="@string/menu_key_display" />
++        </activity>
++
+         <activity
+             android:name="Settings$DisplaySettingsActivity"
+             android:label="@string/display_settings"
+diff --git a/res/values-zh-rCN/mini_window_related.xml b/res/values-zh-rCN/mini_window_related.xml
+new file mode 100644
+index 0000000..4747d30
+--- /dev/null
++++ b/res/values-zh-rCN/mini_window_related.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Copyright (C) 2026 The AviumUI Project; SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_related_settings">您可能还在找</string>
++    <string name="mini_window_lightweight_settings">轻量小窗设置</string>
++    <string name="mini_window_lightweight_summary">侧边栏、启动手势与通知小窗</string>
++</resources>
+diff --git a/res/values/mini_window_related.xml b/res/values/mini_window_related.xml
+new file mode 100644
+index 0000000..5ad0191
+--- /dev/null
++++ b/res/values/mini_window_related.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Copyright (C) 2026 The AviumUI Project; SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_related_settings">Related settings</string>
++    <string name="mini_window_lightweight_settings">Lightweight windows</string>
++    <string name="mini_window_lightweight_summary">Sidebar, launch gestures and notification windows</string>
++</resources>
+diff --git a/res/xml/mini_window_controls.xml b/res/xml/mini_window_controls.xml
+index 5a4fd69..e52dfd0 100644
+--- a/res/xml/mini_window_controls.xml
++++ b/res/xml/mini_window_controls.xml
+@@ -32,4 +32,13 @@
+             settings:controller="com.android.settings.display.MiniWindowControlPreferenceController" />
+         <Preference android:selectable="false" android:summary="@string/mini_window_transparency_summary" />
+     </PreferenceCategory>
++    <PreferenceCategory android:title="@string/mini_window_related_settings">
++        <Preference android:key="mini_window_lightweight_settings"
++            android:title="@string/mini_window_lightweight_settings"
++            android:summary="@string/mini_window_lightweight_summary">
++            <intent android:action="android.intent.action.MAIN"
++                android:targetPackage="org.avium.systemuiex"
++                android:targetClass="org.avium.systemuiex.MainActivity" />
++        </Preference>
++    </PreferenceCategory>
+ </PreferenceScreen>
+diff --git a/src/com/android/settings/Settings.java b/src/com/android/settings/Settings.java
+index 76d8f16..3f0f23a 100644
+--- a/src/com/android/settings/Settings.java
++++ b/src/com/android/settings/Settings.java
+@@ -146,6 +146,7 @@ public class Settings extends SettingsActivity {
+     public static class UserDictionarySettingsActivity extends SettingsActivity { /* empty */ }
+     public static class DarkThemeSettingsActivity extends SettingsActivity { /* empty */ }
+     public static class DisplaySettingsActivity extends SettingsActivity { /* empty */ }
++    public static class MiniWindowControlsActivity extends SettingsActivity { /* empty */ }
+     public static class NightDisplaySettingsActivity extends SettingsActivity { /* empty */ }
+     public static class NightDisplaySuggestionActivity extends NightDisplaySettingsActivity { /* empty */ }
+     public static class SmartAutoRotateSettingsActivity extends SettingsActivity { /* empty */ }

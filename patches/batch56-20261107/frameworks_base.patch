@@ -1,0 +1,1117 @@
+diff --git a/core/java/com/android/internal/policy/EdgeToEdgeCompatPolicy.java b/core/java/com/android/internal/policy/EdgeToEdgeCompatPolicy.java
+index 6a77bd47f..4d6c1fbaf 100644
+--- a/core/java/com/android/internal/policy/EdgeToEdgeCompatPolicy.java
++++ b/core/java/com/android/internal/policy/EdgeToEdgeCompatPolicy.java
+@@ -8,11 +8,11 @@ import android.content.pm.ApplicationInfo;
+ import android.content.res.Resources;
+ import com.android.internal.R;
+ 
+-/** Device-curated, exact-version layout compatibility exceptions. */
+-final class EdgeToEdgeCompatPolicy {
++/** Device-curated, exact-version layout compatibility exceptions. @hide */
++public final class EdgeToEdgeCompatPolicy {
+     private EdgeToEdgeCompatPolicy() {}
+ 
+-    static boolean requiresLegacyLayout(ApplicationInfo info, Resources resources) {
++    public static boolean requiresLegacyLayout(ApplicationInfo info, Resources resources) {
+         if (info == null || info.packageName == null || resources == null) return false;
+         String[] entries = resources.getStringArray(
+                 R.array.config_edgeToEdgeCompatibilityOverrides);
+diff --git a/core/res/res/values-zh-rCN/mini_window_stop_foreign_activity.xml b/core/res/res/values-zh-rCN/mini_window_stop_foreign_activity.xml
+new file mode 100644
+index 000000000..097cf3300
+--- /dev/null
++++ b/core/res/res/values-zh-rCN/mini_window_stop_foreign_activity.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_stop_foreign_activity">窗口内含其他应用页面，仅转入后台</string>
++</resources>
+diff --git a/core/res/res/values-zh-rHK/mini_window_app_stop.xml b/core/res/res/values-zh-rHK/mini_window_app_stop.xml
+new file mode 100644
+index 000000000..d6984bfef
+--- /dev/null
++++ b/core/res/res/values-zh-rHK/mini_window_app_stop.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_stop_protected">此應用程式受保護，已關閉小窗並保留背景執行。</string>
++</resources>
+diff --git a/core/res/res/values-zh-rHK/mini_window_stop_foreign_activity.xml b/core/res/res/values-zh-rHK/mini_window_stop_foreign_activity.xml
+new file mode 100644
+index 000000000..a71912b9c
+--- /dev/null
++++ b/core/res/res/values-zh-rHK/mini_window_stop_foreign_activity.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_stop_foreign_activity">視窗內含其他應用程式頁面，只移至背景</string>
++</resources>
+diff --git a/core/res/res/values-zh-rTW/mini_window_app_stop.xml b/core/res/res/values-zh-rTW/mini_window_app_stop.xml
+new file mode 100644
+index 000000000..d6984bfef
+--- /dev/null
++++ b/core/res/res/values-zh-rTW/mini_window_app_stop.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_stop_protected">此應用程式受保護，已關閉小窗並保留背景執行。</string>
++</resources>
+diff --git a/core/res/res/values-zh-rTW/mini_window_stop_foreign_activity.xml b/core/res/res/values-zh-rTW/mini_window_stop_foreign_activity.xml
+new file mode 100644
+index 000000000..bc4cdac10
+--- /dev/null
++++ b/core/res/res/values-zh-rTW/mini_window_stop_foreign_activity.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_stop_foreign_activity">視窗內含其他應用程式頁面，僅移至背景</string>
++</resources>
+diff --git a/core/res/res/values/mini_window_stop_foreign_activity.xml b/core/res/res/values/mini_window_stop_foreign_activity.xml
+new file mode 100644
+index 000000000..7eb9e7c9c
+--- /dev/null
++++ b/core/res/res/values/mini_window_stop_foreign_activity.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_stop_foreign_activity">Window contains another app’s page; moved to background only</string>
++</resources>
+diff --git a/core/res/res/values/symbols.xml b/core/res/res/values/symbols.xml
+index a2c0f431e..47e9fdebf 100644
+--- a/core/res/res/values/symbols.xml
++++ b/core/res/res/values/symbols.xml
+@@ -6368,6 +6368,7 @@
+     <java-symbol type="dimen" name="mini_window_bar_margin" />
+     <java-symbol type="dimen" name="mini_window_corner_radius" />
+     <java-symbol type="string" name="mini_window_stop_protected" />
++  <java-symbol type="string" name="mini_window_stop_foreign_activity" />
+     <java-symbol type="dimen" name="pinned_window_corner_radius" />
+     <java-symbol type="dimen" name="pinned_window_dismiss_gradient_bg_height" />
+     <java-symbol type="drawable" name="ic_pop_up_view" />
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionHandler.java b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionHandler.java
+index 0a7a7cf3d..f9a268c69 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionHandler.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionHandler.java
+@@ -7,6 +7,7 @@ package com.android.wm.shell.popupview;
+ 
+ import static android.view.WindowManager.TRANSIT_CHANGE;
+ import static android.view.WindowManager.TRANSIT_OPEN;
++import static android.view.WindowManager.TRANSIT_SLEEP;
+ import static android.view.WindowManager.TRANSIT_TO_FRONT;
+ import static com.android.wm.shell.transition.Transitions.TRANSIT_END_RECENTS_TRANSITION;
+ 
+@@ -115,7 +116,7 @@ public class PopUpViewTransitionHandler implements Transitions.TransitionHandler
+         final boolean[] finished = {false, !hasOther};
+         final WindowContainerTransaction[] merged = {null};
+         final Runnable finishIfReady = () -> {
+-            if (!finished[0] || !finished[1]) return;
++            if (!mAnimationInfos.containsKey(token) || !finished[0] || !finished[1]) return;
+             mAnimations.remove(token); mAnimationInfos.remove(token); mOtherHandlers.remove(token);
+             callback.onTransitionFinished(merged[0]);
+         };
+@@ -171,7 +172,7 @@ public class PopUpViewTransitionHandler implements Transitions.TransitionHandler
+     }
+ 
+     private static boolean interruptsPopup(TransitionInfo running, TransitionInfo incoming) {
+-        if (running == null) return true;
++        if (incoming.getType() == TRANSIT_SLEEP || running == null) return true;
+         for (TransitionInfo.Change next : incoming.getChanges()) {
+             // A later display/ancestor-only rotation queues behind this resize.
+             // Ending here snaps a 420ms entry to its end after only one frame.
+@@ -192,6 +193,21 @@ public class PopUpViewTransitionHandler implements Transitions.TransitionHandler
+         return false;
+     }
+ 
++    @Override
++    public void onTransitionConsumed(IBinder transition, boolean aborted,
++            SurfaceControl.Transaction finishT) {
++        // Remove ownership before ending: the animator appends final geometry to its
++        // original finishT, but cannot call an already-consumed transition's callback.
++        final Animator popup = mAnimations.remove(transition);
++        mAnimationInfos.remove(transition);
++        final Transitions.TransitionHandler other = mOtherHandlers.remove(transition);
++        try {
++            if (popup != null) popup.end();
++        } finally {
++            if (other != null) other.onTransitionConsumed(transition, aborted, finishT);
++        }
++    }
++
+     @Override
+     public void mergeAnimation(IBinder transition, TransitionInfo info,
+             SurfaceControl.Transaction startT, SurfaceControl.Transaction finishT,
+@@ -205,6 +221,12 @@ public class PopUpViewTransitionHandler implements Transitions.TransitionHandler
+         }
+         // If another handler does not consume an unrelated transition, Shell queues
+         // it until this animation completes. Do not accept or apply its startT here.
+-        if (popup != null && interrupt) popup.end();
++        if (popup != null && interrupt) {
++            // This runner starts ValueAnimator on Shell main, not the default handler's
++            // animation executor. Queue on the same looper to avoid reentering ready dispatch.
++            mTransitions.getMainExecutor().executeDelayed(() -> {
++                if (mAnimations.get(mergeTarget) == popup) popup.end();
++            }, 0);
++        }
+     }
+ }
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java b/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
+index b2f6dccd6..81d1c3c47 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
+@@ -1071,7 +1071,8 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+             }
+ 
+             if (info.getType() == TRANSIT_END_RECENTS_TRANSITION) {
+-                if (mFinishMiniWindowTask != null) {
++                if (mFinishMiniWindowTask != null
++                        && isMiniWindowHandoff(info, mFinishMiniWindowTask.mToken)) {
+                     // The finish WCT already changed this exact task into a mini. End
+                     // recents without consuming the bookend: it must play as its own
+                     // popup animation, starting at the captured gesture rectangle.
+@@ -1813,6 +1814,13 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+                 requiresBookendTransition = true;
+             }
+ 
++            if (mFinishMiniWindowTask != null && (!returningToApp || mKeyguardLocked)) {
++                Slog.w(TAG, "Accepted mini handoff not submitted: task="
++                        + mFinishMiniWindowTask.mTaskInfo.taskId + ", state=" + mState
++                        + ", rotated=" + mHasExitPopUpViewDisplayRotate
++                        + ", keyguard=" + mKeyguardLocked);
++            }
++
+             // Notify the mixers of the pending finish
+             for (int i = 0; i < mMixers.size(); ++i) {
+                 mMixers.get(i).handleFinishRecents(returningToApp, wct, t);
+diff --git a/media/java/android/media/AudioManager.java b/media/java/android/media/AudioManager.java
+index 616d4d49e..db33ced72 100644
+--- a/media/java/android/media/AudioManager.java
++++ b/media/java/android/media/AudioManager.java
+@@ -7061,7 +7061,12 @@ public class AudioManager {
+      *         or null if there is no value for that key.
+      */
+     public String getProperty(String key) {
+-        if (PROPERTY_OUTPUT_SAMPLE_RATE.equals(key)) {
++        // Device-private read-only capability for Bluetooth's persisted-volume
++        // migration. Query AudioService's captured native range, not a property
++        // guessed from today's customized stream maximum.
++        if ("avium.audio.legacy_media_volume_max".equals(key)) {
++            return Integer.toString(getLegacyStreamMaxVolume(STREAM_MUSIC));
++        } else if (PROPERTY_OUTPUT_SAMPLE_RATE.equals(key)) {
+             int outputSampleRate = AudioSystem.getPrimaryOutputSamplingRate();
+             return outputSampleRate > 0 ? Integer.toString(outputSampleRate) : null;
+         } else if (PROPERTY_OUTPUT_FRAMES_PER_BUFFER.equals(key)) {
+@@ -10676,4 +10681,16 @@ public class AudioManager {
+             return mHandler;
+         }
+     }
++    /**
++     * Returns the native UI maximum captured before device-specific customization.
++     * Used by the Bluetooth module when migrating persisted AVRCP volume.
++     * @hide
++     */
++    private int getLegacyStreamMaxVolume(int streamType) {
++        try {
++            return getService().getLegacyStreamMaxVolume(streamType);
++        } catch (RemoteException failure) {
++            throw failure.rethrowFromSystemServer();
++        }
++    }
+ }
+diff --git a/media/java/android/media/IAudioService.aidl b/media/java/android/media/IAudioService.aidl
+index c047bc966..795dc0d52 100644
+--- a/media/java/android/media/IAudioService.aidl
++++ b/media/java/android/media/IAudioService.aidl
+@@ -847,4 +847,6 @@ interface IAudioService {
+     @EnforcePermission("BLUETOOTH_PRIVILEGED")
+     @JavaPassthrough(annotation="@android.annotation.RequiresPermission(android.Manifest.permission.BLUETOOTH_PRIVILEGED)")
+     boolean isScoManagedByAudio();
++    // Native pre-customization range, for migrating pre-range-tagged device settings.
++    int getLegacyStreamMaxVolume(int streamType);
+ }
+diff --git a/packages/SettingsProvider/src/android/provider/settings/validators/SystemSettingsValidators.java b/packages/SettingsProvider/src/android/provider/settings/validators/SystemSettingsValidators.java
+index 2e00e4ab3..0b7fc6893 100644
+--- a/packages/SettingsProvider/src/android/provider/settings/validators/SystemSettingsValidators.java
++++ b/packages/SettingsProvider/src/android/provider/settings/validators/SystemSettingsValidators.java
+@@ -58,6 +58,8 @@ public class SystemSettingsValidators {
+         VALIDATORS.put("avium_mini_resize_transparency", new InclusiveIntegerRangeValidator(0, 100));
+         VALIDATORS.put("avium_mini_resize_corner", new InclusiveIntegerRangeValidator(0, 3));
+         VALIDATORS.put("avium_mini_default_scale", new InclusiveIntegerRangeValidator(70, 130));
++        VALIDATORS.put("avium_mini_outside_tap", new InclusiveIntegerRangeValidator(0, 1));
++        VALIDATORS.put("avium_mini_gesture_hint", new InclusiveIntegerRangeValidator(0, 1));
+         VALIDATORS.put(
+                 System.STAY_ON_WHILE_PLUGGED_IN,
+                 value -> {
+diff --git a/services/core/java/com/android/server/audio/AudioService.java b/services/core/java/com/android/server/audio/AudioService.java
+index 77888d328..fa2241a8a 100644
+--- a/services/core/java/com/android/server/audio/AudioService.java
++++ b/services/core/java/com/android/server/audio/AudioService.java
+@@ -653,6 +653,7 @@ public class AudioService extends IAudioService.Stub
+             AudioSystem.STREAM_VOICE_CALL};
+     private int[] mLegacyVolumeMax;
+     private int[] mLegacyVolumeDefault;
++    private int mLegacyVoicePersistedMax;
+     private boolean mCustomVolumeSteps;
+     private boolean[] mVolumeStepManagedStreams;
+     private volatile boolean mChangingVolumeSteps;
+@@ -675,6 +676,11 @@ public class AudioService extends IAudioService.Stub
+ 
+     private void initializeVolumeSteps() {
+         mLegacyVolumeMax = MAX_STREAM_VOLUME.clone();
++        // Baseline VSS widened persisted voice indices to the SCO range before readSettings.
++        // Keep native/default ranges separate from this on-disk migration range.
++        mLegacyVoicePersistedMax = VolumeStepPolicy.legacyPersistedMax(true,
++                mLegacyVolumeMax[AudioSystem.STREAM_VOICE_CALL],
++                mLegacyVolumeMax[AudioSystem.STREAM_BLUETOOTH_SCO]);
+         mVolumeStepManagedStreams = new boolean[MAX_STREAM_VOLUME.length];
+         mLegacyVolumeDefault = AudioSystem.DEFAULT_STREAM_VOLUME.clone();
+         mCustomVolumeSteps = mContext.getResources().getBoolean(
+@@ -684,25 +690,89 @@ public class AudioService extends IAudioService.Stub
+         configureVolumeStepArrays();
+     }
+ 
+-    private void configureVolumeStepArrays() {
+-        final int global = mSettings.getGlobalInt(mContentResolver,
++    private int[] readVolumeStepSettings() {
++        final int[] settings = new int[MAX_STREAM_VOLUME.length + 1];
++        settings[0] = mSettings.getGlobalInt(mContentResolver,
+                 VolumeStepPolicy.GLOBAL_KEY, VolumeStepPolicy.DEFAULT_STEPS);
++        for (int stream : CUSTOM_VOLUME_STREAMS) {
++            settings[stream + 1] = mSettings.getGlobalInt(mContentResolver,
++                    VolumeStepPolicy.GLOBAL_KEY + "_" + stream, 0);
++        }
++        return settings;
++    }
++
++    private void configureVolumeStepArrays() {
++        configureVolumeStepArrays(readVolumeStepSettings());
++    }
++
++    private void configureVolumeStepArrays(int[] settings) {
++        final int global = settings[0];
+         for (int stream = 0; stream < MAX_STREAM_VOLUME.length; stream++) {
+             final boolean managed = usesCustomVolumeSteps(stream);
+             mVolumeStepManagedStreams[stream] = managed;
+             final int alias = sStreamVolumeAlias.get(stream, stream);
+-            final int requested = mSettings.getGlobalInt(mContentResolver,
+-                    VolumeStepPolicy.GLOBAL_KEY + "_" + alias, 0);
++            final int requested = settings[alias + 1];
+             final int max = managed ? VolumeStepPolicy.resolveSteps(global, requested)
+                     : mLegacyVolumeMax[stream];
+             MAX_STREAM_VOLUME[stream] = max;
+-            final int defaultIndex = VolumeStepPolicy.rescale(mLegacyVolumeDefault[stream],
+-                    MIN_STREAM_VOLUME[stream], mLegacyVolumeMax[stream],
+-                    MIN_STREAM_VOLUME[stream], max, false);
++            int defaultIndex = mLegacyVolumeDefault[stream];
++            if (managed) {
++                try {
++                    defaultIndex = VolumeStepPolicy.rescale(defaultIndex,
++                            MIN_STREAM_VOLUME[stream], mLegacyVolumeMax[stream],
++                            MIN_STREAM_VOLUME[stream], max, false);
++                } catch (IllegalArgumentException invalidRange) {
++                    Slog.w(TAG, "Retaining legacy default for invalid volume range, stream="
++                            + stream, invalidRange);
++                }
++            }
+             AudioSystem.setDefaultStreamVolumeWithRange(stream, defaultIndex, max);
+         }
+     }
+ 
++    /** Defer only the brief range transaction; callers retain their verified UID/PID/permissions. */
++    private boolean deferVolumeRangeRequest(int stream, int[] range, Runnable request) {
++        if (!mChangingVolumeSteps) return false;
++        final int normalized = replaceBtScoStreamWithVoiceCall(stream, "volume range handoff");
++        ensureValidStreamType(normalized);
++        final int user = getCurrentUserId();
++        synchronized (mVolumeStateLock) {
++            if (!mChangingVolumeSteps || !usesCustomVolumeSteps(normalized)) return false;
++            range[0] = MIN_STREAM_VOLUME[normalized];
++            range[1] = MAX_STREAM_VOLUME[normalized];
++            range[2] = normalized;
++        }
++        mAudioHandler.post(new Runnable() {
++            @Override public void run() {
++                if (mChangingVolumeSteps) {
++                    mAudioHandler.postDelayed(this, 10);
++                    return;
++                }
++                if (getCurrentUserId() != user) {
++                    Slog.w(TAG, "Discarding volume request made before a user switch");
++                    return;
++                }
++                try {
++                    request.run();
++                } catch (RuntimeException rejected) {
++                    // Permission/AppOp/DND checks still run with the original explicit
++                    // identity. A delayed rejection must not terminate AudioHandler.
++                    Slog.w(TAG, "Deferred volume request rejected", rejected);
++                }
++            }
++        });
++        return true;
++    }
++
++    private int rescaleDeferredVolumeIndex(int index, int[] oldRange) {
++        synchronized (mVolumeStateLock) {
++            final int stream = oldRange[2];
++            final int min = MIN_STREAM_VOLUME[stream], max = MAX_STREAM_VOLUME[stream];
++            if (min == oldRange[0] && max == oldRange[1]) return index;
++            return VolumeStepPolicy.rescale(index, oldRange[0], oldRange[1], min, max, false);
++        }
++    }
++
+     // AudioHandler serializes reconfiguration with queued volume persistence/native updates.
+     private void updateVolumeSteps() {
+         updateVolumeSteps(false, TAG);
+@@ -713,6 +783,8 @@ public class AudioService extends IAudioService.Stub
+         final int oldMusicMax = MAX_STREAM_VOLUME[AudioSystem.STREAM_MUSIC];
+         final ArrayList<VolumeStreamState> changed = new ArrayList<>();
+         final boolean[] previousManaged = mVolumeStepManagedStreams.clone();
++        // Read the provider before taking player/settings/volume-state locks.
++        final int[] stepSettings = readVolumeStepSettings();
+         mChangingVolumeSteps = true;
+         try {
+             final PlaybackActivityMonitor.VolumeRangeChange alarmChange =
+@@ -720,7 +792,7 @@ public class AudioService extends IAudioService.Stub
+                             MIN_STREAM_VOLUME[AudioSystem.STREAM_ALARM], () -> {
+                             synchronized (mSettingsLock) {
+                                 synchronized (mVolumeStateLock) {
+-                                    configureVolumeStepArrays();
++                                    configureVolumeStepArrays(stepSettings);
+                                     final ArraySet<VolumeGroupState> groups = new ArraySet<>();
+                                     for (int i = 0; i < mStreamStates.size(); i++) {
+                                         final VolumeStreamState state = mStreamStates.valueAt(i);
+@@ -808,14 +880,9 @@ public class AudioService extends IAudioService.Stub
+                 mVolumeController.postVolumeChanged(stream, 0);
+                 if (needsVolumeRangeMetadata(stream)
+                         && sStreamVolumeAlias.get(stream, stream) == stream) {
+-                    synchronized (mVolumeStateLock) {
+-                        for (int j = 0; j < state.mIndexMap.size(); j++) {
+-                            persistCustomVolume(state.getSettingNameForDevice(
+-                                    state.mIndexMap.keyAt(j)),
+-                                    (state.mIndexMap.valueAt(j) + 5) / 10,
+-                                    state.mIndexMax / 10, state.getVolumePersistenceUserId());
+-                        }
+-                    }
++                    // Serialize persistence with later volume changes; collect current
++                    // state on the handler, but never hold its lock during provider IPC.
++                    mAudioHandler.post(() -> persistCurrentVolumeRanges(state));
+                 }
+             }
+         } finally {
+@@ -828,18 +895,48 @@ public class AudioService extends IAudioService.Stub
+         final int index = mSettings.getSystemIntForUser(mContentResolver, name, -1, user);
+         if (index == -1) return defaultIndex;
+         final int alias = sStreamVolumeAlias.get(stream, stream);
+-        final int legacyMax = mLegacyVolumeMax[alias];
++        final int legacyMax = alias == AudioSystem.STREAM_VOICE_CALL
++                ? mLegacyVoicePersistedMax : mLegacyVolumeMax[alias];
+         final int oldMax = VolumeStepPolicy.persistedMax(mSettings.getSystemIntForUser(
+                 mContentResolver, name + VolumeStepPolicy.RANGE_SUFFIX, legacyMax, user), legacyMax);
+         return VolumeStepPolicy.rescale(index, min, oldMax, min, max, false);
+     }
+ 
++    private static final class VolumeRangeWrite {
++        final String name;
++        final int index, max, user;
++        VolumeRangeWrite(String name, int index, int max, int user) {
++            this.name = name; this.index = index; this.max = max; this.user = user;
++        }
++    }
++
++    private void persistCurrentVolumeRanges(VolumeStreamState state) {
++        final ArrayList<VolumeRangeWrite> writes = new ArrayList<>();
++        synchronized (mVolumeStateLock) {
++            final int user = state.getVolumePersistenceUserId();
++            for (int j = 0; j < state.mIndexMap.size(); j++) {
++                writes.add(new VolumeRangeWrite(state.getSettingNameForDevice(
++                        state.mIndexMap.keyAt(j)), (state.mIndexMap.valueAt(j) + 5) / 10,
++                        state.mIndexMax / 10, user));
++            }
++        }
++        for (VolumeRangeWrite write : writes) {
++            persistCustomVolume(write.name, write.index, write.max, write.user);
++        }
++    }
++
+     private void persistCustomVolume(String name, int index, int max, int user) {
+         if (!mSettings.putSystemVolumeForUser(mContentResolver, name, index, max, user)) {
+             Slog.w(TAG, "Could not persist volume index/range together");
+         }
+     }
+ 
++    @Override
++    public int getLegacyStreamMaxVolume(int streamType) {
++        ensureValidStreamType(streamType);
++        return mLegacyVolumeMax[streamType];
++    }
++
+     int rescaleLegacySafeMediaIndex(int index) {
+         if (!mCustomVolumeSteps) return index;
+         // Native/UI consumers round internal tenths to whole steps. Round the
+@@ -4369,7 +4466,17 @@ public class AudioService extends IAudioService.Stub
+     protected void adjustStreamVolume(int streamType, int direction, int flags,
+             AudioDeviceAttributes ada, String callingPackage, String caller, int uid, int pid,
+             String attributionTag, boolean hasModifyAudioSettings, int keyEventMode) {
+-        if (mChangingVolumeSteps && usesCustomVolumeSteps(streamType)) return;
++        final int[] range = new int[3];
++        if (deferVolumeRangeRequest(streamType, range, () -> adjustStreamVolume(streamType,
++                direction, flags, ada, callingPackage, caller, uid, pid, attributionTag,
++                hasModifyAudioSettings, keyEventMode))) return;
++        adjustStreamVolumeInCurrentRange(streamType, direction, flags, ada, callingPackage,
++                caller, uid, pid, attributionTag, hasModifyAudioSettings, keyEventMode);
++    }
++
++    private void adjustStreamVolumeInCurrentRange(int streamType, int direction, int flags,
++            AudioDeviceAttributes ada, String callingPackage, String caller, int uid, int pid,
++            String attributionTag, boolean hasModifyAudioSettings, int keyEventMode) {
+         if (mUseFixedVolume) {
+             return;
+         }
+@@ -5877,7 +5984,19 @@ public class AudioService extends IAudioService.Stub
+             String callingPackage, String caller, String attributionTag, int uid,
+             boolean hasModifyAudioSettings,
+             boolean canChangeMuteAndUpdateController) {
+-        if (mChangingVolumeSteps && usesCustomVolumeSteps(streamType)) return;
++        final int[] range = new int[3];
++        if (deferVolumeRangeRequest(streamType, range, () -> setStreamVolume(streamType,
++                rescaleDeferredVolumeIndex(index, range), flags, ada, callingPackage, caller,
++                attributionTag, uid, hasModifyAudioSettings, canChangeMuteAndUpdateController))) return;
++        setStreamVolumeInCurrentRange(streamType, index, flags, ada, callingPackage, caller,
++                attributionTag, uid, hasModifyAudioSettings, canChangeMuteAndUpdateController);
++    }
++
++    private void setStreamVolumeInCurrentRange(int streamType, int index, int flags,
++            @Nullable AudioDeviceAttributes ada,
++            String callingPackage, String caller, String attributionTag, int uid,
++            boolean hasModifyAudioSettings,
++            boolean canChangeMuteAndUpdateController) {
+ 
+         if (DEBUG_VOL) {
+             Log.d(TAG, "setStreamVolume(stream=" + streamType+", index=" + index
+@@ -11306,11 +11425,13 @@ public class AudioService extends IAudioService.Stub
+             }
+             if (streamState.hasValidSettingsName()) {
+                 if (needsVolumeRangeMetadata(streamState.mStreamType)) {
++                    final VolumeRangeWrite write;
+                     synchronized (mVolumeStateLock) {
+-                        persistCustomVolume(streamState.getSettingNameForDevice(device),
++                        write = new VolumeRangeWrite(streamState.getSettingNameForDevice(device),
+                                 (streamState.getIndex(device) + 5) / 10,
+                                 streamState.mIndexMax / 10, streamState.getVolumePersistenceUserId());
+                     }
++                    persistCustomVolume(write.name, write.index, write.max, write.user);
+                 } else {
+                     mSettings.putSystemIntForUser(mContentResolver,
+                             streamState.getSettingNameForDevice(device),
+@@ -11676,10 +11797,25 @@ public class AudioService extends IAudioService.Stub
+                     Settings.Secure.VOICE_INTERACTION_SERVICE), false, this);
+         }
+ 
++        @Override
++        public void onChange(boolean selfChange, Uri uri) {
++            if (mCustomVolumeSteps && uri != null) {
++                boolean volumeRange = uri.equals(Settings.Global.getUriFor(VolumeStepPolicy.GLOBAL_KEY));
++                for (int stream : CUSTOM_VOLUME_STREAMS) {
++                    volumeRange |= uri.equals(Settings.Global.getUriFor(
++                            VolumeStepPolicy.GLOBAL_KEY + "_" + stream));
++                }
++                if (volumeRange) {
++                    mAudioHandler.post(AudioService.this::updateVolumeSteps);
++                    return;
++                }
++            }
++            onChange(selfChange);
++        }
++
+         @Override
+         public void onChange(boolean selfChange) {
+             super.onChange(selfChange);
+-            if (mCustomVolumeSteps) mAudioHandler.post(AudioService.this::updateVolumeSteps);
+             // FIXME This synchronized is not necessary if mSettingsLock only protects mRingerMode.
+             //       However there appear to be some missing locks around sRingerAndZenModeMutedStreams
+             //       and mRingerModeAffectedStreams, so will leave this synchronized for now.
+diff --git a/services/core/java/com/android/server/audio/VolumeStepPolicy.java b/services/core/java/com/android/server/audio/VolumeStepPolicy.java
+index f52bc33c8..0ef0f8cc7 100644
+--- a/services/core/java/com/android/server/audio/VolumeStepPolicy.java
++++ b/services/core/java/com/android/server/audio/VolumeStepPolicy.java
+@@ -45,6 +45,11 @@ final class VolumeStepPolicy {
+         return (float) (uiMax - nativeMin) / (nativeMax - nativeMin);
+     }
+ 
++    /** The old voice stream persisted in the wider of its native and SCO UI ranges. */
++    static int legacyPersistedMax(boolean voiceCall, int nativeMax, int scoMax) {
++        return voiceCall ? Math.max(nativeMax, scoMax) : nativeMax;
++    }
++
+     /** A failed or unknown metadata value must not become a divisor or amplify arbitrarily. */
+     static int persistedMax(int value, int legacyMax) {
+         return isValidSteps(value) || value == legacyMax ? value : legacyMax;
+diff --git a/services/core/java/com/android/server/wm/ActivityRecord.java b/services/core/java/com/android/server/wm/ActivityRecord.java
+index 780e83255..eed6f3248 100644
+--- a/services/core/java/com/android/server/wm/ActivityRecord.java
++++ b/services/core/java/com/android/server/wm/ActivityRecord.java
+@@ -1910,6 +1910,9 @@ final class ActivityRecord extends WindowToken {
+ 
+         final WindowStyle style = mAtmService.getWindowStyle(packageName, realTheme, mUserId);
+         mWindowStyle = style;
++        // Match PhoneWindow's exact-version, target-app resource policy.
++        final boolean legacyEdgeToEdge = com.android.internal.policy.EdgeToEdgeCompatPolicy
++                .requiresLegacyLayout(info.applicationInfo, mAtmService.mContext.getResources());
+         if (style != null) {
+             mOccludesParent = !(style.isTranslucent() || style.isFloating())
+                     // This style is propagated to the main window attributes with
+@@ -1917,12 +1920,13 @@ final class ActivityRecord extends WindowToken {
+                     || style.showWallpaper();
+             mStyleFillsParent = mOccludesParent;
+             mNoDisplay = style.noDisplay();
+-            mOptOutEdgeToEdge = style.optOutEdgeToEdge() && PhoneWindow.isOptOutEdgeToEdgeEnabled(
+-                    aInfo.applicationInfo, false /* local */);
++            mOptOutEdgeToEdge = legacyEdgeToEdge || (style.optOutEdgeToEdge()
++                    && PhoneWindow.isOptOutEdgeToEdgeEnabled(
++                            aInfo.applicationInfo, false /* local */));
+         } else {
+             mStyleFillsParent = mOccludesParent = true;
+             mNoDisplay = false;
+-            mOptOutEdgeToEdge = false;
++            mOptOutEdgeToEdge = legacyEdgeToEdge;
+         }
+ 
+         if (options != null) {
+diff --git a/services/core/java/com/android/server/wm/BackNavigationController.java b/services/core/java/com/android/server/wm/BackNavigationController.java
+index a9905534e..75a9501dc 100644
+--- a/services/core/java/com/android/server/wm/BackNavigationController.java
++++ b/services/core/java/com/android/server/wm/BackNavigationController.java
+@@ -222,6 +222,10 @@ class BackNavigationController {
+                 window = wmService.getFocusedWindowLocked();
+             }
+ 
++            if (!inProjectedMode) {
++                window = PopUpWindowController.getInstance().resolveMiniWindowBackTarget(window);
++            }
++
+             if (window != null && window.getTask() != null
+                     && window.getTask().getWindowConfiguration().isMiniExtWindowMode()) {
+                 final boolean miniHasInputFocus = PopUpWindowController.getInstance()
+diff --git a/services/core/java/com/android/server/wm/DimmerWindow.java b/services/core/java/com/android/server/wm/DimmerWindow.java
+index 1b1dfcdd2..1191e45de 100644
+--- a/services/core/java/com/android/server/wm/DimmerWindow.java
++++ b/services/core/java/com/android/server/wm/DimmerWindow.java
+@@ -148,10 +148,14 @@ class DimmerWindow {
+                 mWindowManager.removeView(mView);
+                 mAdded = false;
+             }
++            mControlFrameOwner.set(null);
+             mView = null;
+             return;
+         }
+-        if (mView == null) mView = new DimView(mContext);
++        if (mView == null) {
++            mControlFrameOwner.set(null);
++            mView = new DimView(mContext);
++        }
+         for (Task task : tasks) {
+             if (!mControls.containsKey(task)) {
+                 final MiniWindowEdgeBarHelper helper = new MiniWindowEdgeBarHelper();
+@@ -178,7 +182,10 @@ class DimmerWindow {
+             params.width = LayoutParams.MATCH_PARENT; params.height = LayoutParams.MATCH_PARENT;
+             params.setTitle(WIN_TITLE);
+             try { mWindowManager.addView(mView, params); mAdded = true; }
+-            catch (RuntimeException e) { Slog.e(TAG, "Unable to attach mini controls", e); }
++            catch (RuntimeException e) {
++                mControlFrameOwner.set(null);
++                Slog.e(TAG, "Unable to attach mini controls", e);
++            }
+         }
+         mView.setVisibility(View.VISIBLE);
+         onResizeChanged();
+@@ -293,6 +300,7 @@ class DimmerWindow {
+         DimView(Context context) { super(context); setWillNotDraw(false); }
+         @Override protected void onAttachedToWindow() {
+             super.onAttachedToWindow(); getViewTreeObserver().addOnComputeInternalInsetsListener(this);
++            onResizeChanged();
+         }
+         @Override protected void onDetachedFromWindow() {
+             getViewTreeObserver().removeOnComputeInternalInsetsListener(this);
+@@ -366,8 +374,10 @@ class DimmerWindow {
+                         // Claim DOWN before raising/focusing changes task configuration.
+                         if (mTouchOwner != null && mTouchOwner.onTouchEvent(event)) {
+                             PopUpWindowController.getInstance().activateMiniWindowFromTouch(task);
++                            return true;
+                         }
+-                        return true;
++                        mTouchOwner = null;
++                        return false;
+                     }
+                 }
+             }
+@@ -414,7 +424,8 @@ class DimmerWindow {
+     }
+     void onResizeChanged() {
+         final DimView view = mView;
+-        if (view == null || !mControlFrameOwner.compareAndSet(null, view)) return;
++        if (view == null || !view.isAttachedToWindow()
++                || !mControlFrameOwner.compareAndSet(null, view)) return;
+         view.postOnAnimation(() -> {
+             if (!mControlFrameOwner.compareAndSet(view, null)) return;
+             if (mView != view) { onResizeChanged(); return; }
+@@ -424,6 +435,11 @@ class DimmerWindow {
+             view.requestLayout();
+             view.invalidate();
+         });
++        // Detach may race the attachment check and CAS on the WM thread. A callback
++        // queued into a detached View RunQueue cannot own the next live control frame.
++        if (!view.isAttachedToWindow() || mView != view) {
++            mControlFrameOwner.compareAndSet(view, null);
++        }
+     }
+     void onControlsSettingsChanged() {
+         mUiHandler.post(() -> {
+diff --git a/services/core/java/com/android/server/wm/MiniWindowAppStopper.java b/services/core/java/com/android/server/wm/MiniWindowAppStopper.java
+index 241866288..abddec0c3 100644
+--- a/services/core/java/com/android/server/wm/MiniWindowAppStopper.java
++++ b/services/core/java/com/android/server/wm/MiniWindowAppStopper.java
+@@ -72,10 +72,14 @@ final class MiniWindowAppStopper {
+             return;
+         }
+         synchronized (service.mGlobalLock) {
+-            final ActivityRecord top = target.topRunningActivity();
+-            if (!target.isAttached() || top == null || top.mUserId != userId
+-                    || top.info.applicationInfo.uid != uid || !pkg.equals(top.packageName)
++            final ActivityRecord root = target.getRootActivity();
++            if (!target.isAttached() || root == null || root.mUserId != userId
++                    || root.info.applicationInfo.uid != uid || !pkg.equals(root.packageName)
+                     || target.shouldBeVisible(null)) return;
++            if (hasForeignActivities(target, pkg, userId)) {
++                service.mH.post(() -> foreignActivityNotice(service.mContext));
++                return;
++            }
+             // Do not end another visible window of this package/user.
+             final boolean[] visible = {false};
+             service.mRoot.forAllActivities(activity -> {
+@@ -92,6 +96,20 @@ final class MiniWindowAppStopper {
+         }
+     }
+ 
++    static boolean hasForeignActivities(Task task, String pkg, int userId) {
++        final boolean[] foreign = {false};
++        task.forAllActivities((java.util.function.Consumer<ActivityRecord>) activity -> {
++            if (!activity.finishing && (activity.mUserId != userId
++                    || !pkg.equals(activity.packageName))) foreign[0] = true;
++        });
++        return foreign[0];
++    }
++
++    static void foreignActivityNotice(Context context) {
++        Toast.makeText(context, com.android.internal.R.string.mini_window_stop_foreign_activity,
++                Toast.LENGTH_SHORT).show();
++    }
++
+     static void protectedNotice(Context context) {
+         Toast.makeText(context, com.android.internal.R.string.mini_window_stop_protected,
+                 Toast.LENGTH_SHORT).show();
+diff --git a/services/core/java/com/android/server/wm/MiniWindowBufferSnapshot.java b/services/core/java/com/android/server/wm/MiniWindowBufferSnapshot.java
+index 300e1b150..304e32e07 100644
+--- a/services/core/java/com/android/server/wm/MiniWindowBufferSnapshot.java
++++ b/services/core/java/com/android/server/wm/MiniWindowBufferSnapshot.java
+@@ -49,7 +49,10 @@ final class MiniWindowBufferSnapshot {
+         // A cold launch has no old app buffer. Do not promote its splash/theme
+         // background over the first real application frame.
+         if (main != null
+-                && main.mAttrs.type != WindowManager.LayoutParams.TYPE_BASE_APPLICATION) return;
++                && main.mAttrs.type != WindowManager.LayoutParams.TYPE_BASE_APPLICATION) {
++            release(t);
++            return;
++        }
+         if (main == null || !main.isDrawn()) return;
+         bounds.offsetTo(0, 0);
+         HardwareBuffer buffer = null;
+diff --git a/services/core/java/com/android/server/wm/PopUpWindowController.java b/services/core/java/com/android/server/wm/PopUpWindowController.java
+index bbcc8ab83..28cc36af8 100644
+--- a/services/core/java/com/android/server/wm/PopUpWindowController.java
++++ b/services/core/java/com/android/server/wm/PopUpWindowController.java
+@@ -356,6 +356,16 @@ public class PopUpWindowController {
+         if (newTask != null && newTask.getWindowConfiguration().isMiniExtWindowMode()) {
+             newTask.mWindowContainerExt.setFinishTopTask(false);
+         }
++        final Task focusedRoot = newTask != null ? newTask.getRootTask() : null;
++        if (focusedRoot != null && focusedRoot.getDisplayId() == DEFAULT_DISPLAY
++                && (focusedRoot.isActivityTypeHomeOrRecents()
++                || (focusedRoot.isActivityTypeStandard()
++                && focusedRoot.getWindowingMode() == WINDOWING_MODE_FULLSCREEN
++                && focusedRoot.mTaskId != mMiniFocusUnderlyingTaskId))) {
++            // An edge DOWN can return focus to the same underlying task. A new task,
++            // home or recents is a real context change, not that temporary gesture handoff.
++            setMiniWindowInputFocus(false);
++        }
+     }
+ 
+     void findAndExitAllPopUp() {
+@@ -442,29 +452,37 @@ public class PopUpWindowController {
+     void closeMiniWindowAndStopApp(Task task) {
+         synchronized (mAtmService.mGlobalLock) {
+             final Task target = task != null ? task.getRootTask() : null;
+-            final ActivityRecord top = target != null ? target.topRunningActivity() : null;
+-            if (top == null || !target.isAttached()
+-                    || !target.getWindowConfiguration().isMiniExtWindowMode()) return;
+-            final String pkg = top.packageName;
+-            final int uid = top.info.applicationInfo.uid, userId = top.mUserId;
++            if (target == null || !target.isAttached()
++                    || !target.getWindowConfiguration().isMiniExtWindowMode()
++                    || isPopUpTaskExiting(target)) return;
++            final ActivityRecord root = target.getRootActivity();
++            if (root == null) {
++                // With no owning activity there is no verified process identity to stop.
++                moveActivityTaskToBack(target, MOVE_TO_BACK_FROM_LEAVE_BUTTON,
++                        () -> MiniWindowAppStopper.protectedNotice(mContext));
++                return;
++            }
++            final String pkg = root.packageName;
++            final int uid = root.info.applicationInfo.uid, userId = root.mUserId;
+             mHandler.post(() -> {
+                 final boolean allowed = MiniWindowAppStopper.allowed(mContext, pkg, uid, userId);
+                 synchronized (mAtmService.mGlobalLock) {
+-                    final ActivityRecord current = target.topRunningActivity();
++                    final ActivityRecord current = target.getRootActivity();
+                     if (!target.isAttached() || current == null || current.mUserId != userId
+                             || current.info.applicationInfo.uid != uid || !pkg.equals(current.packageName)
+                             || !target.getWindowConfiguration().isMiniExtWindowMode()
+                             || isPopUpTaskExiting(target)) return;
++                    final boolean foreign = MiniWindowAppStopper.hasForeignActivities(target, pkg, userId);
+                     moveActivityTaskToBack(target, MOVE_TO_BACK_FROM_LEAVE_BUTTON,
+-                            allowed ? () -> MiniWindowAppStopper.stopAfterClosed(
+-                                    mService, target, pkg, uid, userId)
++                            foreign ? () -> MiniWindowAppStopper.foreignActivityNotice(mContext)
++                                    : allowed ? () -> MiniWindowAppStopper.stopAfterClosed(
++                                            mService, target, pkg, uid, userId)
+                                     : () -> MiniWindowAppStopper.protectedNotice(mContext));
+                 }
+             });
+         }
+     }
+ 
+-
+     boolean isPopUpTaskExiting(Task task) {
+         if (mAtmService == null || task == null) return false;
+         synchronized (mAtmService.mGlobalLock) {
+@@ -480,7 +498,7 @@ public class PopUpWindowController {
+         return false;
+     }
+ 
+-    private void cancelPendingPopUpExit(Task task) {
++    void cancelPendingPopUpExit(Task task) {
+         final Task target = task != null ? task.getRootTask() : null;
+         if (target != null && mPendingPopUpExits.remove(target) != null) {
+             final TaskWindowSurfaceInfo info = target.mWindowContainerExt.getTaskWindowSurfaceInfo();
+@@ -680,16 +698,27 @@ public class PopUpWindowController {
+     }
+ 
+     // Seed presentation before getOrCreateRootTask applies a windowing mode or freezes it.
+-    void prepareMiniWindowLaunch(Task task, ActivityOptions options) {
++    Task prepareMiniWindowLaunch(Task task, ActivityOptions options) {
+         if (task == null || options == null
+-                || !WindowConfiguration.isMiniExtWindowMode(options.getLaunchWindowingMode())) return;
++                || !WindowConfiguration.isMiniExtWindowMode(options.getLaunchWindowingMode())) return null;
+         final Task root = task.getRootTask();
+         final Task target = root != null ? root : task;
+-        if (!target.getWindowConfiguration().isMiniExtWindowMode()) {
+-            target.mWindowContainerExt.getTaskWindowSurfaceInfo()
+-                    .setMiniWindowLaunchStartBounds(options.getLaunchMiniWindowStartBounds());
+-            target.mWindowContainerExt.getTaskWindowSurfaceInfo()
+-                    .setMiniWindowCompact(options.isLaunchMiniWindowCompact());
++        if (target.getWindowConfiguration().isMiniExtWindowMode()) return null;
++        final TaskWindowSurfaceInfo info = target.mWindowContainerExt.getTaskWindowSurfaceInfo();
++        if (info == null) return null;
++        info.setMiniWindowLaunchStartBounds(options.getLaunchMiniWindowStartBounds());
++        info.setMiniWindowCompact(options.isLaunchMiniWindowCompact());
++        return target;
++    }
++
++    void clearUnappliedMiniWindowLaunch(Task seedOwner) {
++        // The candidate can have been reparented during root selection. Clean the
++        // exact container prepared earlier, never its replacement root.
++        if (seedOwner == null || seedOwner.getWindowConfiguration().isMiniExtWindowMode()) return;
++        final TaskWindowSurfaceInfo info = seedOwner.mWindowContainerExt.getTaskWindowSurfaceInfo();
++        if (info != null) {
++            info.setMiniWindowLaunchStartBounds(null);
++            if (info.isMiniWindowCompact()) info.setMiniWindowCompact(false);
+         }
+     }
+ 
+@@ -962,7 +991,11 @@ public class PopUpWindowController {
+             return;
+         }
+         synchronized (mService.mGlobalLock) {
+-            final TaskWindowSurfaceInfo info = task.mWindowContainerExt.getTaskWindowSurfaceInfo();
++            final Task root = task.getRootTask();
++            if (root == null || !root.isAttached()
++                    || !root.getWindowConfiguration().isPopUpWindowMode()
++                    || isPopUpTaskExiting(root)) return;
++            final TaskWindowSurfaceInfo info = root.mWindowContainerExt.getTaskWindowSurfaceInfo();
+             if (info != null) {
+                 info.startMoving(x, y);
+             }
+@@ -974,7 +1007,11 @@ public class PopUpWindowController {
+             return;
+         }
+         synchronized (mService.mGlobalLock) {
+-            final TaskWindowSurfaceInfo info = task.mWindowContainerExt.getTaskWindowSurfaceInfo();
++            final Task root = task.getRootTask();
++            if (root == null || !root.isAttached()
++                    || !root.getWindowConfiguration().isPopUpWindowMode()
++                    || isPopUpTaskExiting(root)) return;
++            final TaskWindowSurfaceInfo info = root.mWindowContainerExt.getTaskWindowSurfaceInfo();
+             if (info != null) {
+                 info.finishMoving();
+             }
+@@ -986,7 +1023,11 @@ public class PopUpWindowController {
+             return;
+         }
+         synchronized (mService.mGlobalLock) {
+-            final TaskWindowSurfaceInfo info = task.mWindowContainerExt.getTaskWindowSurfaceInfo();
++            final Task root = task.getRootTask();
++            if (root == null || !root.isAttached()
++                    || !root.getWindowConfiguration().isPopUpWindowMode()
++                    || isPopUpTaskExiting(root)) return;
++            final TaskWindowSurfaceInfo info = root.mWindowContainerExt.getTaskWindowSurfaceInfo();
+             if (info != null) {
+                 info.updateMoving(x, y);
+             }
+@@ -998,7 +1039,11 @@ public class PopUpWindowController {
+             return;
+         }
+         synchronized (mService.mGlobalLock) {
+-            final TaskWindowSurfaceInfo info = task.mWindowContainerExt.getTaskWindowSurfaceInfo();
++            final Task root = task.getRootTask();
++            if (root == null || !root.isAttached()
++                    || !root.getWindowConfiguration().isPopUpWindowMode()
++                    || isPopUpTaskExiting(root)) return;
++            final TaskWindowSurfaceInfo info = root.mWindowContainerExt.getTaskWindowSurfaceInfo();
+             if (info != null) {
+                 info.cancelMoving();
+             }
+@@ -1061,7 +1106,9 @@ public class PopUpWindowController {
+         }
+         synchronized (mAtmService.mGlobalLock) {
+             final Task rootTask = task.getRootTask();
+-            if (rootTask == null) {
++            if (rootTask == null || !rootTask.isAttached()
++                    || !rootTask.getWindowConfiguration().isPopUpWindowMode()
++                    || isPopUpTaskExiting(rootTask)) {
+                 return;
+             }
+             final TaskWindowSurfaceInfo info = rootTask.mWindowContainerExt.getTaskWindowSurfaceInfo();
+@@ -1373,9 +1420,16 @@ public class PopUpWindowController {
+         if (!Intent.ACTION_MAIN.equals(request.intent.getAction())
+                 || !request.intent.hasCategory(Intent.CATEGORY_LAUNCHER)
+                 || TextUtils.isEmpty(targetPackage)) return false;
++        final ActivityRecord callerActivity = ActivityRecord.forTokenLocked(request.resultTo);
++        final ActivityOptions options = request.activityOptions != null
++                ? request.activityOptions.getOriginalOptions() : null;
++        final int requestedDisplay = options != null && options.getLaunchDisplayId() >= 0
++                ? options.getLaunchDisplayId()
++                : callerActivity != null ? callerActivity.getDisplayId() : DEFAULT_DISPLAY;
+         for (Task mini : TopActivityRecorder.getInstance().getMiniWindowTasks()) {
+             final Task root = mini.getRootTask();
+             if (root == null || !root.isAttached() || root.mUserId != request.userId
++                    || root.getDisplayId() != requestedDisplay
+                     || root.getTaskDisplayArea() == null || isPopUpTaskExiting(root)) continue;
+             final ActivityRecord base = root.getRootActivity();
+             if (base == null || !targetPackage.equals(base.packageName)) continue;
+@@ -1637,6 +1691,7 @@ public class PopUpWindowController {
+     }
+ 
+     private boolean mMiniWindowHasInputFocus = false;
++    private int mMiniFocusUnderlyingTaskId = -1;
+ 
+     boolean shouldMiniWindowHandleInput() {
+         final Task miniTask = DimmerWindow.getInstance().getTask();
+@@ -1646,10 +1701,42 @@ public class PopUpWindowController {
+         return mMiniWindowHasInputFocus;
+     }
+ 
++    /**
++     * Edge gestures can temporarily focus the full-screen window underneath a mini before
++     * predictive back starts. Preserve the last explicit mini selection for that gesture.
++     * Ordinary background touches clear the selection in the pointer listener below.
++     * System windows, other displays, home/recents and compact/exiting tasks keep normal routing.
++     * The caller holds the WM global lock; do not reorder tasks while choosing a callback.
++     */
++    WindowState resolveMiniWindowBackTarget(WindowState focusedWindow) {
++        if (!mMiniWindowHasInputFocus || focusedWindow == null) return focusedWindow;
++        final Task focusedTask = focusedWindow.getTask();
++        if (focusedWindow.mActivityRecord == null || focusedTask == null
++                || !focusedTask.isActivityTypeStandard()
++                || focusedTask.getWindowingMode() != WINDOWING_MODE_FULLSCREEN
++                || focusedTask.getRootTaskId() != mMiniFocusUnderlyingTaskId) return focusedWindow;
++        final Task miniTask = DimmerWindow.getInstance().getTask();
++        if (miniTask == null || !miniTask.isAttached() || !miniTask.isVisibleRequested()
++                || !miniTask.isAlwaysOnTop()
++                || !miniTask.getWindowConfiguration().isMiniExtWindowMode()
++                || miniTask.getDisplayContent() != focusedWindow.getDisplayContent()
++                || isPopUpTaskExiting(miniTask)) return focusedWindow;
++        final TaskWindowSurfaceInfo info = miniTask.mWindowContainerExt.getTaskWindowSurfaceInfo();
++        if (info == null || info.isMiniWindowCompact()) return focusedWindow;
++        final ActivityRecord activity = miniTask.getTopVisibleActivity();
++        final WindowState miniWindow = activity != null
++                ? activity.findMainWindow(false /* includeStartingApp */) : null;
++        return miniWindow != null && miniWindow.isDrawn() && miniWindow.isVisible()
++                ? miniWindow : focusedWindow;
++    }
++
+     private void setMiniWindowInputFocus(boolean hasFocus) {
++        final Task underlying = hasFocus
++                ? TopActivityRecorder.getInstance().getTopFullscreenTask() : null;
++        mMiniFocusUnderlyingTaskId = underlying != null ? underlying.getRootTaskId() : -1;
+         if (mMiniWindowHasInputFocus != hasFocus) {
+             mMiniWindowHasInputFocus = hasFocus;
+-            Slog.e(TAG, "Mini window input focus changed: " + hasFocus);
++            if (DEBUG_POP_UP) Slog.d(TAG, "Mini window input focus changed: " + hasFocus);
+             DimmerWindow.getInstance().notifyFocusChanged();
+         }
+     }
+@@ -1701,8 +1788,7 @@ public class PopUpWindowController {
+ 
+     private boolean isShadeExpanded(DisplayContent dc) {
+         final WindowState shadeWindow = dc.getWindow(w -> {
+-            final String windowName = w.toString();
+-            return windowName.contains("NotificationShade");
++            return w.mAttrs.type == android.view.WindowManager.LayoutParams.TYPE_NOTIFICATION_SHADE;
+         });
+ 
+         if (shadeWindow != null) {
+diff --git a/services/core/java/com/android/server/wm/RootWindowContainer.java b/services/core/java/com/android/server/wm/RootWindowContainer.java
+index b45745ed8..e0b25ef29 100644
+--- a/services/core/java/com/android/server/wm/RootWindowContainer.java
++++ b/services/core/java/com/android/server/wm/RootWindowContainer.java
+@@ -3164,7 +3164,22 @@ class RootWindowContainer extends WindowContainer<DisplayContent>
+             @Nullable ActivityOptions options, @Nullable Task candidateTask,
+             @Nullable Task sourceTask, boolean onTop,
+             @Nullable LaunchParamsController.LaunchParams launchParams, int launchFlags) {
+-        PopUpWindowController.getInstance().prepareMiniWindowLaunch(candidateTask, options);
++        final PopUpWindowController popup = PopUpWindowController.getInstance();
++        final Task miniSeedOwner = popup.prepareMiniWindowLaunch(candidateTask, options);
++        try {
++            return getOrCreateRootTaskWithPreparedMini(r, options, candidateTask, sourceTask,
++                    onTop, launchParams, launchFlags);
++        } finally {
++            // Keep live compact presentation after a successful mini entry; roll back
++            // preparation when selection returned another root or the launch threw.
++            popup.clearUnappliedMiniWindowLaunch(miniSeedOwner);
++        }
++    }
++
++    private Task getOrCreateRootTaskWithPreparedMini(@Nullable ActivityRecord r,
++            @Nullable ActivityOptions options, @Nullable Task candidateTask,
++            @Nullable Task sourceTask, boolean onTop,
++            @Nullable LaunchParamsController.LaunchParams launchParams, int launchFlags) {
+         // First preference goes to the launch root task set in the activity options.
+         if (options != null) {
+             final Task candidateRoot = Task.fromWindowContainerToken(options.getLaunchRootTask());
+diff --git a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+index 522622c4d..b40b55f20 100644
+--- a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
++++ b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+@@ -177,7 +177,7 @@ class TaskWindowSurfaceInfo {
+     }
+ 
+     Rect getMiniWindowVisualBounds() {
+-        if (mPopUpAnimationController.isAnimating()) {
++        if (mPopUpAnimationController != null && mPopUpAnimationController.isAnimating()) {
+             final Rect frame = mPopUpAnimationController.getCurrentAnimBounds();
+             if (frame != null && !frame.isEmpty()) return frame;
+         }
+@@ -187,13 +187,14 @@ class TaskWindowSurfaceInfo {
+     float getMiniWindowVisualScale() {
+         final int[] xy = new int[2];
+         final float[] scale = new float[1];
+-        return mPopUpAnimationController.isAnimating()
++        return mPopUpAnimationController != null && mPopUpAnimationController.isAnimating()
+                 && mPopUpAnimationController.getCurrentAnimPosition(xy, scale)
+                 ? scale[0] : getWindowSurfaceRealScale();
+     }
+ 
+     boolean isMiniWindowPresentationAnimating() {
+-        return mPopUpAnimationController.isMiniPresentationAnimating();
++        return mPopUpAnimationController != null
++                && mPopUpAnimationController.isMiniPresentationAnimating();
+     }
+ 
+     void animateMiniWindowPresentation(Rect start, float startScale) {
+@@ -319,8 +320,8 @@ class TaskWindowSurfaceInfo {
+         mCornerRadius = other.getCornerRadius();
+         mIsPinnedWindowSmall = other.isPinnedWindowSmall();
+ 
+-        mPopUpAnimationController = new PopUpAnimationController(mService);
+-        mPopUpAnimationController.setTask(mTask);
++        // Frozen state is a read-only geometry snapshot, not a live animation owner.
++        mPopUpAnimationController = null;
+     }
+ 
+     void toggleMute() {
+@@ -694,6 +695,7 @@ class TaskWindowSurfaceInfo {
+             }
+         }
+         if (!isPopUpWindow && isPrevPopUpWindow) {
++            PopUpWindowController.getInstance().cancelPendingPopUpExit(mTask);
+             resetDraggingState();
+             if (mIsDockedToEdge) {
+                 mIsDockedToEdge = false;
+@@ -1119,7 +1121,7 @@ class TaskWindowSurfaceInfo {
+     }
+ 
+     boolean isCrossOverAnimating() {
+-        return mPopUpAnimationController.isCrossOverAnimating();
++        return mPopUpAnimationController != null && mPopUpAnimationController.isCrossOverAnimating();
+     }
+ 
+     void playExitAnimation(boolean isFromLeaveButton, float startScale,
+@@ -1149,7 +1151,7 @@ class TaskWindowSurfaceInfo {
+     }
+ 
+     boolean cancelPopUpViewAnimation() {
+-        return mPopUpAnimationController.cancelAnimation();
++        return mPopUpAnimationController != null && mPopUpAnimationController.cancelAnimation();
+     }
+ 
+     private void finishTaskPositioning(IWindow window) {
+@@ -1240,11 +1242,12 @@ class TaskWindowSurfaceInfo {
+         final boolean isPinned = mTask.getWindowConfiguration().isPinnedExtWindowMode();
+         final float scale = isPinned ? mWindowSurfaceScale : getWindowSurfaceRealScale();
+ 
+-        final SurfaceControl.Transaction t = mService.mTransactionFactory.get();
+-        if (mTask.mSurfaceControl != null && mTask.mSurfaceControl.isValid()) {
+-            t.setPosition(mTask.mSurfaceControl, newLeft, newTop)
+-             .setScale(mTask.mSurfaceControl, scale, scale);
+-            t.apply();
++        try (SurfaceControl.Transaction t = mService.mTransactionFactory.get()) {
++            if (mTask.mSurfaceControl != null && mTask.mSurfaceControl.isValid()) {
++                t.setPosition(mTask.mSurfaceControl, newLeft, newTop)
++                 .setScale(mTask.mSurfaceControl, scale, scale);
++                t.apply();
++            }
+         }
+         final int scaledWidth = (int) (mTask.getBounds().width() * scale);
+         final int scaledHeight = (int) (mTask.getBounds().height() * scale);
+@@ -1488,10 +1491,11 @@ class TaskWindowSurfaceInfo {
+             mWindowCenterPosition.set(mDragStartCenterPosition.x, mDragStartCenterPosition.y);
+         }
+         
+-        final SurfaceControl.Transaction t = mService.mTransactionFactory.get();
+-        if (mTask.mSurfaceControl != null && mTask.mSurfaceControl.isValid()) {
+-            t.setPosition(mTask.mSurfaceControl, mDragStartLeft, mDragStartTop);
+-            t.apply();
++        try (SurfaceControl.Transaction t = mService.mTransactionFactory.get()) {
++            if (mTask.mSurfaceControl != null && mTask.mSurfaceControl.isValid()) {
++                t.setPosition(mTask.mSurfaceControl, mDragStartLeft, mDragStartTop);
++                t.apply();
++            }
+         }
+         if (DEBUG_POP_UP) {
+             Slog.d(TAG, "cancelMoving: restored to start position");

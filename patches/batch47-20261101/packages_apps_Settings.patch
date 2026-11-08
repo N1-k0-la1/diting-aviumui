@@ -1,0 +1,223 @@
+diff --git a/res/layout/preference_mini_window_percent.xml b/res/layout/preference_mini_window_percent.xml
+new file mode 100644
+index 0000000..6ff96f7
+--- /dev/null
++++ b/res/layout/preference_mini_window_percent.xml
+@@ -0,0 +1,25 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent" android:layout_height="wrap_content"
++    android:orientation="vertical" android:paddingStart="?android:attr/listPreferredItemPaddingStart"
++    android:paddingEnd="?android:attr/listPreferredItemPaddingEnd" android:paddingTop="8dp"
++    android:paddingBottom="12dp">
++    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
++        android:gravity="center_vertical" android:orientation="horizontal">
++        <TextView android:id="@android:id/title" android:layout_width="0dp"
++            android:layout_height="wrap_content" android:layout_weight="1"
++            android:textAppearance="?android:attr/textAppearanceListItem" android:maxLines="2" />
++        <TextView android:id="@+id/mini_window_percent_value" android:layout_width="wrap_content"
++            android:layout_height="wrap_content" android:minWidth="64dp" android:minHeight="48dp"
++            android:gravity="center" android:paddingStart="12dp" android:paddingEnd="12dp"
++            android:layout_marginStart="12dp" android:textAppearance="?android:attr/textAppearanceListItem"
++            android:textColor="?android:attr/textColorLink" android:background="?android:attr/selectableItemBackground"
++            android:clickable="true" android:focusable="true" />
++    </LinearLayout>
++    <TextView android:id="@android:id/summary" android:layout_width="match_parent"
++        android:layout_height="wrap_content" android:textAppearance="?android:attr/textAppearanceSmall"
++        android:textColor="?android:attr/textColorSecondary" android:paddingBottom="4dp" />
++    <SeekBar android:id="@*android:id/seekbar" android:layout_width="match_parent"
++        android:layout_height="48dp" />
++</LinearLayout>
+diff --git a/res/values-zh-rCN/mini_window_percent_editor.xml b/res/values-zh-rCN/mini_window_percent_editor.xml
+new file mode 100644
+index 0000000..626c494
+--- /dev/null
++++ b/res/values-zh-rCN/mini_window_percent_editor.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_percent_edit_hint">PS：点击百分比数字，即可输入修改尺寸或透明度。</string>
++    <string name="mini_window_percent_range">请输入 %1$d–%2$d 之间的整数。</string>
++    <string name="mini_window_percent_edit_description">%1$s：%2$d%%。点击输入修改。</string>
++</resources>
+diff --git a/res/values/mini_window_percent_editor.xml b/res/values/mini_window_percent_editor.xml
+new file mode 100644
+index 0000000..8e46f6d
+--- /dev/null
++++ b/res/values/mini_window_percent_editor.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_percent_edit_hint">PS: Tap a percentage to enter the size or transparency directly.</string>
++    <string name="mini_window_percent_range">Enter a whole number from %1$d to %2$d.</string>
++    <string name="mini_window_percent_edit_description">%1$s: %2$d percent. Tap to edit.</string>
++</resources>
+diff --git a/res/xml/mini_window_controls.xml b/res/xml/mini_window_controls.xml
+index e52dfd0..b042dc8 100644
+--- a/res/xml/mini_window_controls.xml
++++ b/res/xml/mini_window_controls.xml
+@@ -10,7 +10,7 @@
+         android:defaultValue="0" android:persistent="false"
+         settings:controller="com.android.settings.display.MiniWindowControlPreferenceController" />
+     <PreferenceCategory android:title="@string/mini_window_size_category">
+-        <com.android.settings.widget.SeekBarPreference
++        <com.android.settings.display.MiniWindowPercentPreference
+             android:key="avium_mini_default_scale" android:title="@string/mini_window_default_scale"
+             android:summary="@string/mini_window_default_scale_summary"
+             android:defaultValue="100" android:persistent="false" android:min="70" android:max="130"
+@@ -21,12 +21,13 @@
+             android:defaultValue="2" android:persistent="false"
+             settings:controller="com.android.settings.display.MiniWindowControlPreferenceController" />
+     </PreferenceCategory>
++    <Preference android:selectable="false" android:summary="@string/mini_window_percent_edit_hint" />
+     <PreferenceCategory android:title="@string/mini_window_transparency_category">
+-        <com.android.settings.widget.SeekBarPreference android:key="avium_mini_nav_transparency"
++        <com.android.settings.display.MiniWindowPercentPreference android:key="avium_mini_nav_transparency"
+             android:title="@string/mini_window_nav_transparency" android:defaultValue="0"
+             android:persistent="false" android:min="0" android:max="100"
+             settings:controller="com.android.settings.display.MiniWindowControlPreferenceController" />
+-        <com.android.settings.widget.SeekBarPreference android:key="avium_mini_resize_transparency"
++        <com.android.settings.display.MiniWindowPercentPreference android:key="avium_mini_resize_transparency"
+             android:title="@string/mini_window_resize_transparency" android:defaultValue="0"
+             android:persistent="false" android:min="0" android:max="100"
+             settings:controller="com.android.settings.display.MiniWindowControlPreferenceController" />
+diff --git a/src/com/android/settings/display/MiniWindowControlPreferenceController.java b/src/com/android/settings/display/MiniWindowControlPreferenceController.java
+index 412b630..be8b3e4 100644
+--- a/src/com/android/settings/display/MiniWindowControlPreferenceController.java
++++ b/src/com/android/settings/display/MiniWindowControlPreferenceController.java
+@@ -41,7 +41,9 @@ public class MiniWindowControlPreferenceController extends BasePreferenceControl
+             seekbar.setMin(min()); seekbar.setMax(max()); seekbar.setProgress(value);
+             seekbar.setDefaultProgress(isScale() ? 100 : 0);
+             seekbar.setContinuousUpdates(true);
++            if (!(seekbar instanceof MiniWindowPercentPreference)) {
+             seekbar.setSummary(mContext.getString(R.string.mini_window_percent, value));
++            }
+             seekbar.setSeekBarStateDescription(mContext.getString(R.string.mini_window_percent, value));
+         }
+     }
+@@ -52,7 +54,9 @@ public class MiniWindowControlPreferenceController extends BasePreferenceControl
+         if (value < min() || value > max() || !Settings.System.putInt(
+                 mContext.getContentResolver(), getPreferenceKey(), value)) return false;
+         if (preference instanceof SeekBarPreference) {
++            if (!(preference instanceof MiniWindowPercentPreference)) {
+             preference.setSummary(mContext.getString(R.string.mini_window_percent, value));
++            }
+             ((SeekBarPreference) preference).setSeekBarStateDescription(
+                     mContext.getString(R.string.mini_window_percent, value));
+         }
+diff --git a/src/com/android/settings/display/MiniWindowPercentPreference.java b/src/com/android/settings/display/MiniWindowPercentPreference.java
+new file mode 100644
+index 0000000..aee4a60
+--- /dev/null
++++ b/src/com/android/settings/display/MiniWindowPercentPreference.java
+@@ -0,0 +1,107 @@
++/*
++ * Copyright (C) 2026 The AviumUI Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.settings.display;
++
++import android.app.AlertDialog;
++import android.content.Context;
++import android.text.InputType;
++import android.util.AttributeSet;
++import android.view.WindowManager;
++import android.widget.EditText;
++import android.widget.FrameLayout;
++import android.widget.SeekBar;
++import android.widget.TextView;
++import androidx.preference.PreferenceViewHolder;
++import com.android.settings.R;
++import com.android.settings.widget.SeekBarPreference;
++
++/** A slider whose percentage has an independent, accessible numeric edit target. */
++public class MiniWindowPercentPreference extends SeekBarPreference {
++    private TextView mValueView;
++    private AlertDialog mDialog;
++
++    public MiniWindowPercentPreference(Context context, AttributeSet attrs) {
++        super(context, attrs);
++        setLayoutResource(R.layout.preference_mini_window_percent);
++    }
++
++    @Override public void onBindViewHolder(PreferenceViewHolder holder) {
++        super.onBindViewHolder(holder);
++        mValueView = (TextView) holder.findViewById(R.id.mini_window_percent_value);
++        mValueView.setEnabled(isEnabled());
++        mValueView.setOnClickListener(v -> showEditor());
++        updateValue();
++    }
++
++    @Override public void setProgress(int value) {
++        super.setProgress(value);
++        updateValue();
++    }
++
++    @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
++        super.onProgressChanged(seekBar, progress, fromUser);
++        updateValue();
++    }
++
++    private void updateValue() {
++        if (mValueView != null) {
++            mValueView.setText(getContext().getString(R.string.mini_window_percent, getProgress()));
++            mValueView.setContentDescription(getContext().getString(
++                    R.string.mini_window_percent_edit_description, getTitle(), getProgress()));
++        }
++    }
++
++    static Integer parsePercent(String text, int min, int max) {
++        if (text == null) return null;
++        try {
++            final int value = Integer.parseInt(text.trim());
++            return value >= min && value <= max ? value : null;
++        } catch (NumberFormatException invalid) {
++            return null;
++        }
++    }
++
++    private void showEditor() {
++        if (!isEnabled() || (mDialog != null && mDialog.isShowing())) return;
++        final Context context = getContext();
++        final EditText input = new EditText(context);
++        input.setInputType(InputType.TYPE_CLASS_NUMBER);
++        input.setSingleLine(true);
++        input.setText(Integer.toString(getProgress()));
++        input.selectAll();
++        input.setContentDescription(getTitle());
++        final FrameLayout container = new FrameLayout(context);
++        final int padding = Math.round(24 * context.getResources().getDisplayMetrics().density);
++        container.setPadding(padding, 0, padding, 0);
++        container.addView(input, new FrameLayout.LayoutParams(
++                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
++        final String range = context.getString(R.string.mini_window_percent_range, getMin(), getMax());
++        final AlertDialog dialog = new AlertDialog.Builder(context)
++                .setTitle(getTitle()).setMessage(range).setView(container)
++                .setNegativeButton(android.R.string.cancel, null)
++                .setPositiveButton(android.R.string.ok, null).create();
++        mDialog = dialog;
++        dialog.setOnDismissListener(d -> { if (mDialog == dialog) mDialog = null; });
++        dialog.setOnShowListener(d -> {
++            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
++                final Integer value = parsePercent(input.getText().toString(), getMin(), getMax());
++                if (value == null) { input.setError(range); return; }
++                if (callChangeListener(value)) {
++                    setProgress(value);
++                    dialog.dismiss();
++                }
++            });
++            input.requestFocus();
++            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
++        });
++        dialog.show();
++    }
++
++    @Override public void onDetached() {
++        if (mDialog != null) mDialog.dismiss();
++        mValueView = null;
++        super.onDetached();
++    }
++}

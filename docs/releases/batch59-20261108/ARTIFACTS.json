@@ -1,0 +1,152 @@
+{
+  "batch_number": 59,
+  "version": "AviumUI 16.2.2 / Android 16",
+  "release_date": "2026-11-08",
+  "distribution": "Maintainer cloud distribution; identify downloads by exact filename and SHA256.",
+  "public_patch_count": 174,
+  "public_patch_series_sha256": "44cefad14933c0ba8a7eea5c93d7039ca73770b3e19c409f14b837246b331dc8",
+  "frozen_patch_series_file": "SOURCE-PATCH-SERIES.json",
+  "frozen_patch_series_sha256": "d0882dbd8a528c82367ecf6f4ca99d0cb6cbda8790a9138670f07158e2dd2a91",
+  "source_manifest_sha256": "2e9891115665709bf8c8cbf858df410fe5bacb38e21f07f66a02da36a923897c",
+  "variants": {
+    "gms": {
+      "build_id": "batch59-20261107-attempt1",
+      "batch_number": 59,
+      "attempt": 1,
+      "host_qualified": true,
+      "signing_identity_preserved": true,
+      "boot_is_original_from_own_signed_payload": true,
+      "files": [
+        {
+          "file": "AviumUI-16.2.2-diting-gms-user-batch59-20261107-attempt1.zip",
+          "sha256": "d2e57b89d41d96ae90823af182ec7649eb0f32b33c53e7552eff46c59c8bc794",
+          "bytes": 3077099579,
+          "role": "full-ota",
+          "matches_signed_payload": true
+        },
+        {
+          "file": "gms/boot.img",
+          "sha256": "8c0e82e22bc288c1a48d8e036858da6058fc8ceb60119b17e6f2013368ba5747",
+          "bytes": 201326592,
+          "role": "boot",
+          "matches_signed_payload": true
+        },
+        {
+          "file": "gms/dtbo.img",
+          "sha256": "7ab1a6201825c30d5f992395c18270b3679bcbb23a48fdaef7e0053952707876",
+          "bytes": 25165824,
+          "role": "dtbo",
+          "matches_signed_payload": true
+        },
+        {
+          "file": "gms/vendor_boot.img",
+          "sha256": "d6c5a5ad188460648e4bbc79029d6fefec9a3b3891ce0c5ae84bca154b16c5a3",
+          "bytes": 100663296,
+          "role": "vendor_boot",
+          "matches_signed_payload": true
+        },
+        {
+          "file": "gms/recovery.img",
+          "sha256": "adb80fd8eddac91cd76f6760232ebf86f00e653f609a5a5f9622e65bc2d6fa35",
+          "bytes": 104857600,
+          "role": "recovery",
+          "matches_signed_payload": true
+        },
+        {
+          "file": "gms/vbmeta.img",
+          "sha256": "13cbcf762e66a9a0c22fccc417b61e65bbaf3a5e2558b3345f540797c4b8aca7",
+          "bytes": 8192,
+          "role": "vbmeta",
+          "matches_signed_payload": true
+        },
+        {
+          "file": "gms/vbmeta_system.img",
+          "sha256": "2206449126cb1c39553edfe8d510bfa5a2ce53fc49f4b4504c05355afade4daa",
+          "bytes": 4096,
+          "role": "vbmeta_system",
+          "matches_signed_payload": true
+        }
+      ]
+    },
+    "vanilla": {
+      "build_id": "batch59-20261107-attempt1",
+      "batch_number": 59,
+      "attempt": 1,
+      "host_qualified": true,
+      "signing_identity_preserved": true,
+      "boot_is_original_from_own_signed_payload": true,
+      "files": [
+        {
+          "file": "AviumUI-16.2.2-diting-vanilla-user-batch59-20261107-attempt1.zip",
+          "sha256": "4673174e50aa7696494d3dff8957e5042d7a503e2d3528666caf476760d878ac",
+          "bytes": 2245475433,
+          "role": "full-ota",
+          "matches_signed_payload": true
+        },
+        {
+          "file": "vanilla/boot.img",
+          "sha256": "276e4a3719a1970fb254955ee882ebcda78fa6c988f760f9dbebec15df04038d",
+          "bytes": 201326592,
+          "role": "boot",
+          "matches_signed_payload": true
+        },
+        {
+          "file": "vanilla/dtbo.img",
+          "sha256": "c1f9c0bffec38e5d7d92da05892b712ad570fe95174fe17eae2497c8c17e3e27",
+          "bytes": 25165824,
+          "role": "dtbo",
+          "matches_signed_payload": true
+        },
+        {
+          "file": "vanilla/vendor_boot.img",
+          "sha256": "e2c6f133935395f486ae1cc9f57869989d5be3f95e8c1845fc1773aa36277ea4",
+          "bytes": 100663296,
+          "role": "vendor_boot",
+          "matches_signed_payload": true
+        },
+        {
+          "file": "vanilla/recovery.img",
+          "sha256": "4dafee7d72500f07ed9d8a268d343b202e5cb89bfe42114034f808f97a3ae40e",
+          "bytes": 104857600,
+          "role": "recovery",
+          "matches_signed_payload": true
+        },
+        {
+          "file": "vanilla/vbmeta.img",
+          "sha256": "84fc7330513aa7303fa31b5864a1d166157fd9b0893578f32f405a6a81a66b91",
+          "bytes": 8192,
+          "role": "vbmeta",
+          "matches_signed_payload": true
+        },
+        {
+          "file": "vanilla/vbmeta_system.img",
+          "sha256": "472b652290b075a76e453e6aa433bc9140a66cf6e6954e45da98c90e437b6fed",
+          "bytes": 4096,
+          "role": "vbmeta_system",
+          "matches_signed_payload": true
+        }
+      ]
+    }
+  },
+  "ofrp": {
+    "file": "OFRP/OrangeFox-diting-ditingp-20261016-review2.img",
+    "bytes": 104857600,
+    "sha256": "275ca57628e65f8877b6b286feeb1991df2e95c7b02212835ab728e5e59453ba",
+    "version": "20261016-review2",
+    "rebuilt_for_this_batch": false
+  },
+  "ofrp_rebuilt": false,
+  "validation": {
+    "both_variants_built_signed_and_host_qualified": true,
+    "maintainer_phone_acceptance": {
+      "device": "Xiaomi 12T Pro",
+      "variant": "gms",
+      "date": "2026-11-08",
+      "result": "accepted"
+    },
+    "vanilla_phone_tested": false,
+    "k50_ultra_phone_tested": false
+  },
+  "source_snapshot_note": "SOURCE-PATCH-SERIES.json is the build-time snapshot with private-only metadata keys removed (as in batch38); all 174 patch entries and hashes are unchanged.",
+  "public_source_snapshot_sha256": "1573b2b4d63aa2bdbc91332fd40f8798166cf738ba2f2b4a7d7adc86f0cbcc7b"
+}

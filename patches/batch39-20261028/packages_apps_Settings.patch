@@ -1,0 +1,362 @@
+diff --git a/res/values-zh-rCN/avium_volume_steps.xml b/res/values-zh-rCN/avium_volume_steps.xml
+new file mode 100644
+index 0000000..d894e00
+--- /dev/null
++++ b/res/values-zh-rCN/avium_volume_steps.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="avium_volume_steps_title">音量调节档位</string>
++    <string name="avium_volume_steps_fine">30档精细音量</string>
++    <string name="avium_volume_steps_summary">关闭为15档，打开为30档。媒体、铃声、通知和闹钟可分别覆盖此选择。</string>
++    <string-array name="avium_volume_steps_entries">
++        <item>跟随全局</item><item>7档</item><item>15档</item><item>30档</item>
++    </string-array>
++</resources>
+diff --git a/res/values/avium_volume_steps.xml b/res/values/avium_volume_steps.xml
+new file mode 100644
+index 0000000..dde8e43
+--- /dev/null
++++ b/res/values/avium_volume_steps.xml
+@@ -0,0 +1,13 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="avium_volume_steps_title">Volume adjustment steps</string>
++    <string name="avium_volume_steps_fine">30-step volume</string>
++    <string name="avium_volume_steps_summary">Off: 15 steps. On: 30 steps. Media, ringtone, notification and alarm volume can each override this choice.</string>
++    <string-array name="avium_volume_steps_entries">
++        <item>Follow global</item><item>7 steps</item><item>15 steps</item><item>30 steps</item>
++    </string-array>
++    <string-array name="avium_volume_steps_values" translatable="false">
++        <item>0</item><item>7</item><item>15</item><item>30</item>
++    </string-array>
++</resources>
+diff --git a/res/xml/sound_settings.xml b/res/xml/sound_settings.xml
+index c1c7d03..c6076dd 100644
+--- a/res/xml/sound_settings.xml
++++ b/res/xml/sound_settings.xml
+@@ -99,6 +99,46 @@
+             settings:controller="com.android.settings.notification.AlarmVolumePreferenceController"/>
+     </com.android.settingslib.widget.UntitledPreferenceCategory>
+ 
++    <PreferenceCategory
++        android:key="avium_volume_step_category"
++        android:title="@string/avium_volume_steps_title"
++        android:order="-155">
++        <SwitchPreferenceCompat
++            android:key="avium_volume_steps"
++            android:title="@string/avium_volume_steps_fine"
++            android:summary="@string/avium_volume_steps_summary"
++            android:persistent="false"
++            settings:controller="com.android.settings.notification.VolumeStepsTogglePreferenceController" />
++        <ListPreference
++            android:key="avium_volume_steps_3"
++            android:title="@string/media_volume_option_title"
++            android:entries="@array/avium_volume_steps_entries"
++            android:entryValues="@array/avium_volume_steps_values"
++            android:persistent="false"
++            settings:controller="com.android.settings.notification.VolumeStepsPreferenceController" />
++        <ListPreference
++            android:key="avium_volume_steps_2"
++            android:title="@string/separate_ring_volume_option_title"
++            android:entries="@array/avium_volume_steps_entries"
++            android:entryValues="@array/avium_volume_steps_values"
++            android:persistent="false"
++            settings:controller="com.android.settings.notification.VolumeStepsPreferenceController" />
++        <ListPreference
++            android:key="avium_volume_steps_5"
++            android:title="@string/notification_volume_option_title"
++            android:entries="@array/avium_volume_steps_entries"
++            android:entryValues="@array/avium_volume_steps_values"
++            android:persistent="false"
++            settings:controller="com.android.settings.notification.VolumeStepsPreferenceController" />
++        <ListPreference
++            android:key="avium_volume_steps_4"
++            android:title="@string/alarm_volume_option_title"
++            android:entries="@array/avium_volume_steps_entries"
++            android:entryValues="@array/avium_volume_steps_values"
++            android:persistent="false"
++            settings:controller="com.android.settings.notification.VolumeStepsPreferenceController" />
++    </PreferenceCategory>
++
+     <!-- Vibrations and haptics category -->
+     <com.android.settingslib.widget.UntitledPreferenceCategory
+         android:key="vibration_category"
+diff --git a/src/com/android/settings/notification/VolumeStepsPreferenceController.java b/src/com/android/settings/notification/VolumeStepsPreferenceController.java
+new file mode 100644
+index 0000000..4c8e5e5
+--- /dev/null
++++ b/src/com/android/settings/notification/VolumeStepsPreferenceController.java
+@@ -0,0 +1,58 @@
++/*
++ * Copyright (C) 2026 The AviumUI Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.settings.notification;
++
++import android.content.Context;
++import android.os.UserManager;
++import android.provider.Settings;
++
++import androidx.preference.ListPreference;
++import androidx.preference.Preference;
++import androidx.preference.PreferenceScreen;
++import com.android.settings.core.BasePreferenceController;
++
++public class VolumeStepsPreferenceController extends BasePreferenceController
++        implements Preference.OnPreferenceChangeListener {
++    public VolumeStepsPreferenceController(Context context, String key) {
++        super(context, key);
++    }
++
++    @Override
++    public int getAvailabilityStatus() {
++        if (!mContext.getResources().getBoolean(
++                com.android.internal.R.bool.config_enableVolumeStepCustomization)) {
++            return UNSUPPORTED_ON_DEVICE;
++        }
++        UserManager users = mContext.getSystemService(UserManager.class);
++        return users != null && users.isAdminUser()
++                && !users.hasUserRestriction(UserManager.DISALLOW_ADJUST_VOLUME)
++                ? AVAILABLE : DISABLED_FOR_USER;
++    }
++
++    @Override
++    public void displayPreference(PreferenceScreen screen) {
++        super.displayPreference(screen);
++        ListPreference preference = screen.findPreference(getPreferenceKey());
++        if (preference == null) return;
++        int value = Settings.Global.getInt(mContext.getContentResolver(), getPreferenceKey(), 0);
++        if (value != 7 && value != 15 && value != 30) value = 0;
++        preference.setValue(Integer.toString(value));
++        preference.setSummaryProvider(ListPreference.SimpleSummaryProvider.getInstance());
++        preference.setOnPreferenceChangeListener(this);
++    }
++
++    @Override
++    public boolean onPreferenceChange(Preference preference, Object newValue) {
++        if (getAvailabilityStatus() != AVAILABLE) return false;
++        final int value;
++        try {
++            value = Integer.parseInt(String.valueOf(newValue));
++        } catch (NumberFormatException e) {
++            return false;
++        }
++        return (value == 0 || value == 7 || value == 15 || value == 30)
++                && Settings.Global.putInt(mContext.getContentResolver(), getPreferenceKey(), value);
++    }
++}
+diff --git a/src/com/android/settings/notification/VolumeStepsTogglePreferenceController.java b/src/com/android/settings/notification/VolumeStepsTogglePreferenceController.java
+new file mode 100644
+index 0000000..98b9832
+--- /dev/null
++++ b/src/com/android/settings/notification/VolumeStepsTogglePreferenceController.java
+@@ -0,0 +1,46 @@
++/*
++ * Copyright (C) 2026 The AviumUI Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.settings.notification;
++
++import android.content.Context;
++import android.os.UserManager;
++import android.provider.Settings;
++
++import com.android.settings.R;
++import com.android.settings.core.TogglePreferenceController;
++
++public class VolumeStepsTogglePreferenceController extends TogglePreferenceController {
++    public VolumeStepsTogglePreferenceController(Context context, String key) {
++        super(context, key);
++    }
++
++    @Override
++    public int getAvailabilityStatus() {
++        if (!mContext.getResources().getBoolean(
++                com.android.internal.R.bool.config_enableVolumeStepCustomization)) {
++            return UNSUPPORTED_ON_DEVICE;
++        }
++        UserManager users = mContext.getSystemService(UserManager.class);
++        return users != null && users.isAdminUser()
++                && !users.hasUserRestriction(UserManager.DISALLOW_ADJUST_VOLUME)
++                ? AVAILABLE : DISABLED_FOR_USER;
++    }
++
++    @Override
++    public int getSliceHighlightMenuRes() {
++        return R.string.menu_key_sound;
++    }
++
++    @Override
++    public boolean isChecked() {
++        return Settings.Global.getInt(mContext.getContentResolver(), getPreferenceKey(), 15) == 30;
++    }
++
++    @Override
++    public boolean setChecked(boolean checked) {
++        return getAvailabilityStatus() == AVAILABLE && Settings.Global.putInt(
++                mContext.getContentResolver(), getPreferenceKey(), checked ? 30 : 15);
++    }
++}
+diff --git a/src/com/android/settings/sound/SliderVolumizer.java b/src/com/android/settings/sound/SliderVolumizer.java
+index 7ef7748..fad728a 100644
+--- a/src/com/android/settings/sound/SliderVolumizer.java
++++ b/src/com/android/settings/sound/SliderVolumizer.java
+@@ -61,6 +61,8 @@ public class SliderVolumizer implements OnSliderTouchListener, OnChangeListener,
+     private static final String TAG = "SliderVolumizer";
+ 
+     public interface Callback {
++        default void onVolumeRangeChanged(int max) {}
++
+         void onSampleStarting(SliderVolumizer sbv);
+ 
+         void onProgressChanged(Slider slider, int progress, boolean fromTouch);
+@@ -110,7 +112,7 @@ public class SliderVolumizer implements OnSliderTouchListener, OnChangeListener,
+     private final AudioManager mAudioManager;
+     private final NotificationManager mNotificationManager;
+     private final int mStreamType;
+-    private final int mMaxStreamVolume;
++    private int mMaxStreamVolume;
+     private boolean mAffectedByRingerMode;
+     private boolean mNotificationOrRing;
+     private final Receiver mReceiver = new Receiver();
+@@ -307,12 +309,14 @@ public class SliderVolumizer implements OnSliderTouchListener, OnChangeListener,
+     public boolean handleMessage(Message msg) {
+         switch (msg.what) {
+             case MSG_SET_STREAM_VOLUME:
+-                if (mMuted && mLastProgress > 0) {
++                final int volume = rescaleSavedVolume(msg.arg1, msg.arg2,
++                        mAudioManager.getStreamMaxVolume(mStreamType));
++                if (mMuted && volume > 0) {
+                     mAudioManager.adjustStreamVolume(mStreamType, AudioManager.ADJUST_UNMUTE, 0);
+-                } else if (!mMuted && mLastProgress == 0) {
++                } else if (!mMuted && volume == 0) {
+                     mAudioManager.adjustStreamVolume(mStreamType, AudioManager.ADJUST_MUTE, 0);
+                 }
+-                mAudioManager.setStreamVolume(mStreamType, mLastProgress,
++                mAudioManager.setStreamVolume(mStreamType, volume,
+                         AudioManager.FLAG_SHOW_UI_WARNINGS);
+                 break;
+             case MSG_START_SAMPLE:
+@@ -484,7 +488,7 @@ public class SliderVolumizer implements OnSliderTouchListener, OnChangeListener,
+         mHandler.removeMessages(MSG_SET_STREAM_VOLUME);
+         mHandler.removeMessages(MSG_START_SAMPLE);
+         mHandler.removeMessages(MSG_UPDATE_SLIDER_MAYBE_LATER);
+-        mHandler.sendMessageDelayed(mHandler.obtainMessage(MSG_SET_STREAM_VOLUME),
++        mHandler.sendMessageDelayed(mHandler.obtainMessage(MSG_SET_STREAM_VOLUME, progress, mMaxStreamVolume),
+                 isDelay() ? SET_STREAM_VOLUME_DELAY_MS : 0);
+     }
+ 
+@@ -519,17 +523,37 @@ public class SliderVolumizer implements OnSliderTouchListener, OnChangeListener,
+         return mSlider;
+     }
+ 
++    private int rescaleSavedVolume(int value, int oldMax, int max) {
++        if (value <= 0) return value;
++        final int min = mAudioManager.getStreamMinVolume(mStreamType);
++        if (oldMax <= min || max <= min) return Math.min(value, max);
++        return Math.max(1, min + Math.round(
++                (float) (Math.max(min, Math.min(oldMax, value)) - min)
++                        * (max - min) / (oldMax - min)));
++    }
++
+     public void onSaveInstanceState(VolumeStore volumeStore) {
+         if (mLastProgress >= 0) {
+             volumeStore.volume = mLastProgress;
+             volumeStore.originalVolume = mOriginalStreamVolume;
++            volumeStore.maxVolume = mMaxStreamVolume;
+         }
+     }
+ 
+     public void onRestoreInstanceState(VolumeStore volumeStore) {
+         if (volumeStore.volume != -1) {
+-            mOriginalStreamVolume = volumeStore.originalVolume;
+-            mLastProgress = volumeStore.volume;
++            final boolean custom = mContext.getResources().getBoolean(
++                    com.android.internal.R.bool.config_enableVolumeStepCustomization);
++            if (custom && volumeStore.maxVolume <= 0) {
++                // Old parcels carry no range. The service's current value is authoritative;
++                // replaying a raw old progress could otherwise jump to maximum volume.
++                updateSlider();
++                return;
++            }
++            final int oldMax = volumeStore.maxVolume > 0
++                    ? volumeStore.maxVolume : mMaxStreamVolume;
++            mOriginalStreamVolume = rescaleSavedVolume(volumeStore.originalVolume, oldMax, mMaxStreamVolume);
++            mLastProgress = rescaleSavedVolume(volumeStore.volume, oldMax, mMaxStreamVolume);
+             postSetVolume(mLastProgress);
+         }
+     }
+@@ -541,9 +565,22 @@ public class SliderVolumizer implements OnSliderTouchListener, OnChangeListener,
+         public void handleMessage(Message msg) {
+             if (msg.what == UPDATE_SLIDER) {
+                 if (mSlider != null) {
+-                    mLastProgress = msg.arg1;
+-                    mLastAudibleStreamVolume = msg.arg2;
+-                    final boolean muted = ((Boolean) msg.obj).booleanValue();
++                    final int max = mAudioManager.getStreamMaxVolume(mStreamType);
++                    if (max != mMaxStreamVolume && max > 0) {
++                        mOriginalStreamVolume = rescaleSavedVolume(
++                                mOriginalStreamVolume, mMaxStreamVolume, max);
++                        mVolumeBeforeMute = rescaleSavedVolume(
++                                mVolumeBeforeMute, mMaxStreamVolume, max);
++                        mMaxStreamVolume = max;
++                        if (mSlider.getValue() > max) mSlider.setValue(max);
++                        mSlider.setValueTo(max);
++                        if (mCallback != null) mCallback.onVolumeRangeChanged(max);
++                    }
++                    // A queued broadcast may predate a range change. Read the service's
++                    // current values instead of applying an old raw progress to new bounds.
++                    mLastProgress = mAudioManager.getStreamVolume(mStreamType);
++                    mLastAudibleStreamVolume = mAudioManager.getLastAudibleStreamVolume(mStreamType);
++                    final boolean muted = mAudioManager.isStreamMute(mStreamType);
+                     if (muted != mMuted) {
+                         mMuted = muted;
+                         if (mCallback != null) {
+@@ -605,8 +642,12 @@ public class SliderVolumizer implements OnSliderTouchListener, OnChangeListener,
+             if (AudioManager.VOLUME_CHANGED_ACTION.equals(action)) {
+                 int streamType = intent.getIntExtra(AudioManager.EXTRA_VOLUME_STREAM_TYPE, -1);
+                 int streamValue = intent.getIntExtra(AudioManager.EXTRA_VOLUME_STREAM_VALUE, -1);
+-                if (mDeviceHasProductStrategies && !isDelay()) {
+-                    updateVolumeSlider(streamType, streamValue);
++                if (mDeviceHasProductStrategies) {
++                    if (isDelay()) {
++                        if (streamType == mStreamType) postUpdateSliderMaybeLater();
++                    } else {
++                        updateVolumeSlider(streamType, streamValue);
++                    }
+                 }
+             } else if (AudioManager.INTERNAL_RINGER_MODE_CHANGED_ACTION.equals(action)) {
+                 if (mNotificationOrRing) {
+diff --git a/src/com/android/settings/sound/VolumeSliderPreference.java b/src/com/android/settings/sound/VolumeSliderPreference.java
+index f695334..efc4953 100644
+--- a/src/com/android/settings/sound/VolumeSliderPreference.java
++++ b/src/com/android/settings/sound/VolumeSliderPreference.java
+@@ -160,6 +160,17 @@ public class VolumeSliderPreference extends RestrictedSliderPreference {
+     @SuppressWarnings("NullAway")
+     protected void createSliderVolumizer() {
+         final SliderVolumizer.Callback sbvc = new SliderVolumizer.Callback() {
++            @Override
++            public void onVolumeRangeChanged(int max) {
++                // Shrink the cached value before reducing bounds; grow bounds before
++                // assigning a value that could exceed the previous maximum.
++                final int current = Math.max(getMin(),
++                        Math.min(max, mAudioManager.getStreamVolume(mStream)));
++                if (max < getMax()) setValue(current);
++                setMax(max);
++                setValue(current);
++            }
++
+             @Override
+             public void onSampleStarting(SliderVolumizer silderVolumizer) {
+                 if (mCallback != null) {
+@@ -169,6 +180,7 @@ public class VolumeSliderPreference extends RestrictedSliderPreference {
+ 
+             @Override
+             public void onProgressChanged(Slider slider, int progress, boolean fromTouch) {
++                setValue(progress);
+                 if (mCallback != null) {
+                     mCallback.onStreamValueChanged(mStream, progress);
+                 }

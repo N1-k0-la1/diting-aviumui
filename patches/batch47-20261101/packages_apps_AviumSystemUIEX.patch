@@ -1,0 +1,36 @@
+diff --git a/app/src/main/res/values-zh/mini_window_tap_help.xml b/app/src/main/res/values-zh/mini_window_tap_help.xml
+new file mode 100644
+index 0000000..e647f48
+--- /dev/null
++++ b/app/src/main/res/values-zh/mini_window_tap_help.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_tap_action_help">单击和双击动作作用于展开小窗底部的控制条。快速连点两次即可双击；单击会稍候，以免与双击冲突。缩略小窗仍为单击展开。</string>
++</resources>
+diff --git a/app/src/main/res/values/mini_window_tap_help.xml b/app/src/main/res/values/mini_window_tap_help.xml
+new file mode 100644
+index 0000000..747db91
+--- /dev/null
++++ b/app/src/main/res/values/mini_window_tap_help.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_tap_action_help">Tap actions apply to the bottom bar of an expanded mini window. Double-tap the bar quickly; a single tap waits briefly to distinguish it from a double tap. A compact window still expands with one tap.</string>
++</resources>
+diff --git a/app/src/main/res/xml/systemuiex_settings.xml b/app/src/main/res/xml/systemuiex_settings.xml
+index 81791b0..f23225e 100644
+--- a/app/src/main/res/xml/systemuiex_settings.xml
++++ b/app/src/main/res/xml/systemuiex_settings.xml
+@@ -71,6 +71,9 @@
+             android:entryValues="@array/popup_tap_action_values"
+             android:defaultValue="2" />
+ 
++        <Preference android:selectable="false"
++            android:summary="@string/mini_window_tap_action_help" />
++
+     </PreferenceCategory>
+ 
+     <PreferenceCategory android:title="@string/gesture_settings">

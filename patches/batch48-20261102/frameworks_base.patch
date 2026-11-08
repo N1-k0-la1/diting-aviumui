@@ -1,0 +1,429 @@
+diff --git a/core/java/com/android/internal/util/android/PopUpSettingsHelper.java b/core/java/com/android/internal/util/android/PopUpSettingsHelper.java
+index f0db3e117..b98a76d43 100644
+--- a/core/java/com/android/internal/util/android/PopUpSettingsHelper.java
++++ b/core/java/com/android/internal/util/android/PopUpSettingsHelper.java
+@@ -26,6 +26,7 @@ public class PopUpSettingsHelper {
+     public static final String MINI_RESIZE_TRANSPARENCY = "avium_mini_resize_transparency";
+     public static final String MINI_RESIZE_CORNER = "avium_mini_resize_corner";
+     public static final String MINI_DEFAULT_SCALE = "avium_mini_default_scale";
++    public static final String MINI_GESTURE_HINT = "avium_mini_gesture_hint";
+     public static final String MINI_OUTSIDE_TAP = "avium_mini_outside_tap";
+ 
+     public static int getControlValue(Context context, String key, int fallback, int min, int max) {
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionHandler.java b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionHandler.java
+index 92e878083..0a7a7cf3d 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionHandler.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionHandler.java
+@@ -173,7 +173,9 @@ public class PopUpViewTransitionHandler implements Transitions.TransitionHandler
+     private static boolean interruptsPopup(TransitionInfo running, TransitionInfo incoming) {
+         if (running == null) return true;
+         for (TransitionInfo.Change next : incoming.getChanges()) {
+-            if (next.hasFlags(TransitionInfo.FLAG_IS_DISPLAY)) return true;
++            // A later display/ancestor-only rotation queues behind this resize.
++            // Ending here snaps a 420ms entry to its end after only one frame.
++            // Explicit changes of the popup task or its children still interrupt.
+             for (TransitionInfo.Change current : running.getChanges()) {
+                 if (!isPopupOwned(current, running) || current.getContainer() == null) continue;
+                 // A child transition may omit its task from the changes list. Compare
+@@ -196,7 +198,7 @@ public class PopUpViewTransitionHandler implements Transitions.TransitionHandler
+             IBinder mergeTarget, Transitions.TransitionFinishCallback callback) {
+         final Animator popup = mAnimations.get(mergeTarget);
+         final boolean interrupt = interruptsPopup(mAnimationInfos.get(mergeTarget), info);
+-        if (popup != null && interrupt) prepareRotationHandoff(mAnimationInfos.get(mergeTarget), info);
++        if (popup != null) prepareRotationHandoff(mAnimationInfos.get(mergeTarget), info);
+         final Transitions.TransitionHandler other = mOtherHandlers.get(mergeTarget);
+         if (other != null) {
+             other.mergeAnimation(transition, info, startT, finishT, mergeTarget, callback);
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java b/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
+index 75a459579..6ef6cfe25 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
+@@ -1076,6 +1076,12 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+                     // recents without consuming the bookend: it must play as its own
+                     // popup animation, starting at the captured gesture rectangle.
+                     // Consuming it here would apply its final geometry as a jump cut.
++                    // Core's recents finish transaction otherwise resets this
++                    // task to identity before Shell starts the next popup. Keep
++                    // that intervening frame at the captured gesture rectangle.
++                    prepareMiniWindowHandoff(info, mFinishMiniWindowTask.mToken,
++                            mFinishMiniWindowTask.mTaskSurface, mFinishMiniWindowBounds,
++                            mPendingFinishTransaction);
+                     onFinishInner(null /* wct */);
+                     return;
+                 }
+@@ -1995,6 +2001,38 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+         }
+     };
+ 
++    /** Keep the recents cleanup frame aligned with the next popup's first frame. */
++    private static void prepareMiniWindowHandoff(TransitionInfo info,
++            WindowContainerToken taskToken, SurfaceControl taskSurface, Rect renderedBounds,
++            SurfaceControl.Transaction cleanup) {
++        if (taskToken == null || taskSurface == null || !taskSurface.isValid()
++                || renderedBounds == null || renderedBounds.isEmpty() || cleanup == null) return;
++        final TransitionInfo.Change change = info.getChange(taskToken);
++        if (change == null || !change.hasFlags(TransitionInfo.FLAG_POP_UP_VIEW)
++                || change.getTaskInfo() == null
++                || !WindowConfiguration.isMiniExtWindowMode(
++                        change.getTaskInfo().getWindowingMode())
++                || change.getParent() != null
++                || change.getStartDisplayId() != change.getEndDisplayId()) return;
++        final Rect end = change.getEndAbsBounds();
++        if (end.isEmpty()) return;
++        final android.graphics.Point relative = change.getEndRelOffset();
++        // Cleanup reparents the task from the recents leash to its WM parent.
++        // The popup's next leash uses a transition-root offset instead. Resolve
++        // the current parent's origin here rather than copying root coordinates.
++        final int parentX = end.left - relative.x;
++        final int parentY = end.top - relative.y;
++        cleanup.setPosition(taskSurface, renderedBounds.left - parentX,
++                        renderedBounds.top - parentY)
++                .setMatrix(taskSurface, (float) renderedBounds.width() / end.width(), 0,
++                        0, (float) renderedBounds.height() / end.height())
++                .setWindowCrop(taskSurface, end.width(), end.height())
++                .setAlpha(taskSurface, 1f)
++                .show(taskSurface);
++        // Do not apply/consume the incoming start transaction. Shell must still
++        // prepare the popup (and any snapshot) before applying its first frame.
++    }
++
+     /** Utility class to track the state of a task as-seen by recents. */
+     private static class TaskState {
+         WindowContainerToken mToken;
+diff --git a/services/core/java/com/android/server/wm/ActivityRecord.java b/services/core/java/com/android/server/wm/ActivityRecord.java
+index b5893be4f..780e83255 100644
+--- a/services/core/java/com/android/server/wm/ActivityRecord.java
++++ b/services/core/java/com/android/server/wm/ActivityRecord.java
+@@ -3119,7 +3119,8 @@ final class ActivityRecord extends WindowToken {
+ 
+     @Override
+     boolean isFocusable() {
+-        return super.isFocusable() && (canReceiveKeys() || isAlwaysFocusable());
++        return !isCompactMiniWindow() && super.isFocusable()
++                && (canReceiveKeys() || isAlwaysFocusable());
+     }
+ 
+     boolean isFocusableOrPopUpView() {
+@@ -3131,8 +3132,16 @@ final class ActivityRecord extends WindowToken {
+                 (getRootTask() != null && getRootTask().getWindowConfiguration().isPopUpWindowMode());
+     }
+ 
++    private boolean isCompactMiniWindow() {
++        final Task root = getRootTask();
++        if (root == null || !root.getWindowConfiguration().isMiniExtWindowMode()) return false;
++        final TaskWindowSurfaceInfo surface = root.mWindowContainerExt.getTaskWindowSurfaceInfo();
++        return surface != null && surface.isMiniWindowCompact();
++    }
++
+     boolean canReceiveKeys() {
+-        return getWindowConfiguration().canReceiveKeys() && !mWaitForEnteringPinnedMode;
++        return !isCompactMiniWindow()
++                && getWindowConfiguration().canReceiveKeys() && !mWaitForEnteringPinnedMode;
+     }
+ 
+     /**
+@@ -3408,6 +3417,18 @@ final class ActivityRecord extends WindowToken {
+     // focusable means resumeable. I guess with that in mind maybe we should rename the other
+     // method to isResumeable() or something like that.
+     boolean windowsAreFocusable(boolean fromUserTouch) {
++        if (isCompactMiniWindow()) return false;
++        final Task root = getRootTask();
++        final DisplayContent display = getDisplayContent();
++        if (!fromUserTouch && root != null
++                && root.getWindowConfiguration().isMiniExtWindowMode()
++                && display != null && display.mFocusedApp != null
++                && display.mFocusedApp.getRootTask() != root) {
++            // Always-on-top mini surfaces remain visible over Home/fullscreen apps,
++            // but visibility must not steal those apps' keyboard/window focus.
++            return false;
++        }
++
+         if (!fromUserTouch && mTargetSdk < Build.VERSION_CODES.Q) {
+             final int pid = getPid();
+             final ActivityRecord topFocusedAppOfMyProcess =
+diff --git a/services/core/java/com/android/server/wm/MiniWindowControlPolicy.java b/services/core/java/com/android/server/wm/MiniWindowControlPolicy.java
+index d1a18e66e..da45defcb 100644
+--- a/services/core/java/com/android/server/wm/MiniWindowControlPolicy.java
++++ b/services/core/java/com/android/server/wm/MiniWindowControlPolicy.java
+@@ -18,7 +18,16 @@ final class MiniWindowControlPolicy {
+         return (float) Math.max(.45d, Math.min(1d, Math.sqrt(Math.max(0f, realScale))));
+     }
+     static float controlFooter(float scale, float density, float barHeight, float margin) {
+-        return Math.max(72f * density, (barHeight + margin * 5f) * controlScale(scale));
++        final float controls = controlScale(scale);
++        final float height = barHeight * controls;
++        final float gap = margin * controls;
++        final float nav = Math.max(32f * density, gap * 2f + height);
++        // Worst case: a bottom corner and the centered nav touch target overlap.
++        // Reserve exactly their stacked extents, not a fixed 72dp empty strip.
++        final float cornerOutset = Math.max(1f, height) / 2f + density;
++        final float cornerHit = Math.max(12f * density, Math.max(gap / 2f, height));
++        // One pixel covers float addition order and the final integer input region.
++        return (float) Math.ceil(nav + cornerOutset + cornerHit + 4f * density) + 1f;
+     }
+     static boolean insideDismissTarget(float x, float y, float cx, float cy,
+             float radius, float density) {
+diff --git a/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java b/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
+index ffb8edb17..753b618ea 100644
+--- a/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
++++ b/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
+@@ -378,7 +378,7 @@ class MiniWindowEdgeBarHelper {
+                         if (!startedCompact) {
+                             mTaskWindowSurfaceInfo.rememberExpandedMiniWindowScale(mStartScale);
+                         }
+-                        PopUpWindowController.getInstance().enterPinnedWindowingMode(mTask);
++                        PopUpWindowController.getInstance().collapseMiniWindow(mTask, mStartScale);
+                     } else if (target == EXIT_FULL) {
+                         PopUpWindowController.getInstance().exitMiniWindowingMode(mTask);
+                     } else {
+diff --git a/services/core/java/com/android/server/wm/PopUpWindowController.java b/services/core/java/com/android/server/wm/PopUpWindowController.java
+index 74b65ec14..e9dbf2f80 100644
+--- a/services/core/java/com/android/server/wm/PopUpWindowController.java
++++ b/services/core/java/com/android/server/wm/PopUpWindowController.java
+@@ -228,7 +228,13 @@ public class PopUpWindowController {
+     }
+ 
+     int getChangeFlags(ChangeInfo info, int flags) {
+-        if (shouldStartChangeTransition(info.mWindowingMode, info.mContainer.getWindowingMode())) {
++        // Only tasks own popup geometry. A newly created ActivityRecord starts
++        // with undefined mode then inherits MINI from its task; that is an
++        // in-task page launch, not a task presentation transition. Marking it
++        // here sends an uninitialized (zero-scale) popup payload to Shell.
++        if (info.mContainer.asTask() != null
++                && shouldStartChangeTransition(info.mWindowingMode,
++                        info.mContainer.getWindowingMode())) {
+             flags |= FLAG_SCHEDULE_POP_UP_VIEW;
+             if (mLaunchPopUpViewFromRecents) {
+                 flags |= FLAG_LAUNCH_POP_UP_VIEW_FROM_RECENTS;
+@@ -459,7 +465,7 @@ public class PopUpWindowController {
+         if (target.getWindowConfiguration().isMiniExtWindowMode()) {
+             TopActivityRecorder.getInstance().activateMini(target);
+             DimmerWindow.getInstance().setTask(target);
+-            setMiniWindowInputFocus(true);
++            setMiniWindowInputFocus(info == null || !info.isMiniWindowCompact());
+         } else {
+             final ActivityRecord activity = target.getTopNonFinishingActivity();
+             if (activity != null) TopActivityRecorder.getInstance()
+@@ -687,6 +693,10 @@ public class PopUpWindowController {
+     }
+ 
+     void collapseMiniWindow(Task task) {
++        collapseMiniWindow(task, Float.NaN);
++    }
++
++    void collapseMiniWindow(Task task, float expandedScale) {
+         synchronized (mAtmService.mGlobalLock) {
+             final Task root = task != null ? task.getRootTask() : null;
+             if (root == null || !root.isAttached()
+@@ -694,16 +704,25 @@ public class PopUpWindowController {
+                     || isPopUpTaskExiting(root)) return;
+             final TaskWindowSurfaceInfo info = root.mWindowContainerExt.getTaskWindowSurfaceInfo();
+             if (info == null || info.isMiniWindowCompact()) return;
++            final boolean wasFocused = root.mDisplayContent != null
++                    && root.mDisplayContent.mFocusedApp != null
++                    && root.mDisplayContent.mFocusedApp.getRootTask() == root;
+             final Rect start = info.getMiniWindowVisualBounds();
+             final float startScale = info.getMiniWindowVisualScale();
+             info.cancelPopUpViewAnimation();
+             info.setMiniWindowCompact(true);
++            // Compare with the size before the bar's transient live drag, or the
++            // current rendered size for tap/outside/sidebar collapse paths.
++            info.limitCompactWindowToRealScale(Float.isFinite(expandedScale)
++                    ? info.getWindowSurfaceRealScale(expandedScale) : startScale);
+             info.constrainMiniWindowGeometry(info.getPreferredMiniWindowScale(),
+                     info.getWindowCenterPosition());
+             info.requestMiniWindowPlacement();
+             info.invalidateSurfaceGeometry();
+             activatePopUpTask(root);
+             info.animateMiniWindowPresentation(start, startScale);
++            if (wasFocused) root.adjustFocusToNextFocusableTask("mini-window-compacted");
++            mService.updateFocusedWindowLocked(WindowManagerService.UPDATE_FOCUS_NORMAL, true);
+             mService.scheduleAnimationLocked();
+         }
+     }
+@@ -723,6 +742,7 @@ public class PopUpWindowController {
+             final float startScale = info.getMiniWindowVisualScale();
+             info.cancelPopUpViewAnimation();
+             info.setMiniWindowCompact(false);
++            mAtmService.setFocusedTask(root.mTaskId);
+             // Prefer the center, then place only this window around existing windows.
+             info.constrainMiniWindowGeometry(info.getPreferredMiniWindowScale(),
+                     new Point(display.centerX(), display.centerY()));
+@@ -743,6 +763,10 @@ public class PopUpWindowController {
+             // Shell transition/ActionChain. Preemptively moving the task to front
+             // makes its already-top check suppress that transition, leaving the
+             // SurfaceFlinger root order unchanged despite the new logical focus.
++            final TaskWindowSurfaceInfo info = task.mWindowContainerExt.getTaskWindowSurfaceInfo();
++            // Compact DOWN only claims the control stream. Expand on UP first,
++            // then focus the now-expanded app, so tapping a thumbnail cannot open IME.
++            if (info != null && info.isMiniWindowCompact()) return;
+             mAtmService.setFocusedTask(task.mTaskId);
+             TopActivityRecorder.getInstance().activateMini(task);
+             final DisplayContent dc = task.getDisplayContent();
+diff --git a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+index 15c429f37..9277e09ac 100644
+--- a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
++++ b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+@@ -64,6 +64,7 @@ class TaskWindowSurfaceInfo {
+ 
+     private float mWindowSurfaceScale;
+     private float mUserMiniWindowScale = Float.NaN;
++    private float mCompactRealScaleLimit = Float.NaN;
+     private int mDefaultMiniScalePercent = 100;
+     private int mMiniStaggerSlot = -1;
+     private boolean mMiniPlacementPending;
+@@ -84,6 +85,7 @@ class TaskWindowSurfaceInfo {
+     boolean isMiniWindowCompact() { return mMiniWindowCompact; }
+     void setMiniWindowCompact(boolean compact) {
+         mMiniWindowCompact = compact;
++        if (!compact) mCompactRealScaleLimit = Float.NaN;
+         updateMiniWindowInput();
+     }
+ 
+@@ -102,15 +104,23 @@ class TaskWindowSurfaceInfo {
+         return pending;
+     }
+ 
++    void limitCompactWindowToRealScale(float realScale) {
++        mCompactRealScaleLimit = Float.isFinite(realScale) && realScale > 0f
++                ? realScale : Float.NaN;
++    }
++
+     float getPreferredMiniWindowScale() {
+         if (mMiniWindowCompact) {
+             final Rect taskBounds = mTask.getBounds();
+             final Rect display = mTask.mDisplayContent != null
+                     ? mTask.mDisplayContent.getBounds() : new Rect();
+-            return MiniWindowControlPolicy.compactScale(
++            final float preferred = MiniWindowControlPolicy.compactScale(
+                     WindowResizingAlgorithm.getDefaultPinnedWindowScale(
+                             mTask.getConfiguration().orientation, true),
+                     taskBounds.width(), taskBounds.height(), display.width(), display.height());
++            final float factor = getWindowSurfaceRealScale(1f);
++            return Float.isFinite(mCompactRealScaleLimit) && factor > 0f
++                    ? Math.min(preferred, mCompactRealScaleLimit / factor) : preferred;
+         }
+         if (Float.isFinite(mUserMiniWindowScale)) return mUserMiniWindowScale;
+         final int rotation = mTask.mDisplayContent != null ? mTask.mDisplayContent.getRotation() : 0;
+@@ -238,6 +248,9 @@ class TaskWindowSurfaceInfo {
+     private int mLastSurfaceY = Integer.MIN_VALUE;
+     private float mLastSurfaceScale = -1.0f;
+     private SurfaceControl mLastSurfaceControl;
++    private int mLastSurfaceWidth = -1;
++    private int mLastSurfaceHeight = -1;
++    private float mLastSurfaceCornerRadius = -1f;
+ 
+     TaskWindowSurfaceInfo(Task task) {
+         mTask = task;
+@@ -493,7 +506,7 @@ class TaskWindowSurfaceInfo {
+                 com.android.internal.R.dimen.mini_window_bar_margin);
+         final int barHeight = resources.getDimensionPixelSize(
+                 com.android.internal.R.dimen.mini_window_bar_height);
+-        // The touch region extends four margins below the painted handle.
++        // Match the actual nav/corner touch extents, including their overlap fallback.
+         return (int) Math.ceil(MiniWindowControlPolicy.controlFooter(
+                 getWindowSurfaceRealScale(scale), resources.getDisplayMetrics().density,
+                 barHeight, margin));
+@@ -503,11 +516,17 @@ class TaskWindowSurfaceInfo {
+         final Rect movement = new Rect();
+         if (mTask.mDisplayContent == null) return movement;
+         mTask.mDisplayContent.getBounds(movement);
+-        movement.inset(mTask.mDisplayContent.getInsetsStateController().getRawInsetsState()
+-                .calculateInsets(movement, null, android.view.WindowInsets.Type.systemBars()
+-                        | android.view.WindowInsets.Type.displayCutout(), true));
+-        final int margin = mService.mContext.getResources().getDimensionPixelSize(
+-                com.android.internal.R.dimen.mini_window_bar_margin);
++        final android.view.InsetsState insets = mTask.mDisplayContent
++                .getInsetsStateController().getRawInsetsState();
++        // Immersive games hide system bars: don't reserve their hypothetical
++        // visible height. The physical cutout remains protected in either mode.
++        movement.inset(android.graphics.Insets.max(
++                insets.calculateInsets(movement, null,
++                        android.view.WindowInsets.Type.systemBars(), false),
++                insets.calculateInsets(movement, null,
++                        android.view.WindowInsets.Type.displayCutout(), true)));
++        final int margin = Math.round(4f * mService.mContext.getResources()
++                .getDisplayMetrics().density);
+         movement.inset(margin, margin);
+         movement.bottom -= getMiniWindowFooterHeight(scale);
+         return movement;
+@@ -521,11 +540,18 @@ class TaskWindowSurfaceInfo {
+         mTask.mDisplayContent.getBounds(display);
+         final Rect bounds = mTask.getBounds();
+         if (display.isEmpty() || bounds.isEmpty()) return;
+-        final Rect movement = getMiniWindowMovementBounds(scale);
+-        if (movement.isEmpty()) return;
+         final Point position = new Point();
+         final float factor = WindowResizingAlgorithm.getPositionAndScaleFactorForTask(
+                 bounds, display, center, scale, false, position);
++        if (mMiniWindowCompact && Float.isFinite(mCompactRealScaleLimit) && factor > 0f) {
++            // The factor can change on rotation after the preferred scale was read.
++            scale = Math.min(scale, mCompactRealScaleLimit / factor);
++        }
++        // Footer hit targets are measured in actual display pixels. On rotation,
++        // use the new factor before reserving their space, not the previous one.
++        setWindowSurfaceScaleFactor(factor);
++        final Rect movement = getMiniWindowMovementBounds(scale);
++        if (movement.isEmpty()) return;
+         scale = Math.min(scale, Math.min((float) movement.width() / (bounds.width() * factor),
+                 (float) movement.height() / (bounds.height() * factor)));
+         final Point constrained = new Point(center);
+@@ -793,12 +819,17 @@ class TaskWindowSurfaceInfo {
+             }
+         }
+ 
+-        final boolean hasAnimationLeash = hasTaskSurfaceAnimationLeash() ||
+-                animating ||
+-                mTask.mTransitionController.isPlaying();
++        final boolean hasAnimationLeash = hasTaskSurfaceAnimationLeash()
++                || animating || isMiniWindowPresentationAnimating()
++                || (winConfig.isMiniExtWindowMode()
++                        && mTask.mTransitionController.isCollecting(mTask))
++                || mTask.mTransitionController.isPlaying();
++        // Pending presentation commands and collected Shell transitions already
++        // own the next geometry. Do not expose the final size before their first
++        // frame, then jump backwards when the animation finally starts.
+         // A transition/drag can write a different transform to this surface. Cached geometry
+         // no longer proves that the pinned task's current surface still has that geometry.
+-        if (!isPinned || hasAnimationLeash || isWindowPositioningLocked()
++        if (!winConfig.isPopUpWindowMode() || hasAnimationLeash || isWindowPositioningLocked()
+                 || mIsDragging || mIsDockedToEdge) {
+             mLastSurfaceX = Integer.MIN_VALUE;
+             mLastSurfaceY = Integer.MIN_VALUE;
+@@ -816,16 +847,27 @@ class TaskWindowSurfaceInfo {
+             mWindowSurfaceScaleFactor = WindowResizingAlgorithm.getPositionAndScaleFactorForTask(
+                     bound, displayBound, mWindowCenterPosition, mWindowSurfaceScale,
+                     false, pos);
+-            t.setPosition(mTask.mSurfaceControl, pos.x, pos.y)
+-                    .setWindowCrop(mTask.mSurfaceControl, bound.width(), bound.height())
+-                    .setCornerRadius(mTask.mSurfaceControl, mCornerRadius)
+-                    .setScale(mTask.mSurfaceControl, getWindowSurfaceRealScale(), getWindowSurfaceRealScale());
+-            if (mIsDockedToEdge) {
+-                t.setAlpha(mTask.mSurfaceControl, DOCKED_ALPHA);
+-            } else {
+-                t.setAlpha(mTask.mSurfaceControl, NORMAL_ALPHA);
++            final float realScale = getWindowSurfaceRealScale();
++            if (mLastSurfaceControl != mTask.mSurfaceControl
++                    || mLastSurfaceX != pos.x || mLastSurfaceY != pos.y
++                    || mLastSurfaceScale != realScale
++                    || mLastSurfaceWidth != bound.width() || mLastSurfaceHeight != bound.height()
++                    || mLastSurfaceCornerRadius != mCornerRadius) {
++                // A static mini does not need a geometry transaction on every
++                // wallpaper/Launcher frame. Transitions, drags and visibility
++                // loss invalidate this cache before any foreign surface writer.
++                t.setPosition(mTask.mSurfaceControl, pos.x, pos.y)
++                        .setWindowCrop(mTask.mSurfaceControl, bound.width(), bound.height())
++                        .setCornerRadius(mTask.mSurfaceControl, mCornerRadius)
++                        .setScale(mTask.mSurfaceControl, realScale, realScale)
++                        .setAlpha(mTask.mSurfaceControl, NORMAL_ALPHA)
++                        .show(mTask.mSurfaceControl);
++                mLastSurfaceControl = mTask.mSurfaceControl;
++                mLastSurfaceX = pos.x; mLastSurfaceY = pos.y;
++                mLastSurfaceScale = realScale;
++                mLastSurfaceWidth = bound.width(); mLastSurfaceHeight = bound.height();
++                mLastSurfaceCornerRadius = mCornerRadius;
+             }
+-            t.show(mTask.mSurfaceControl);
+         }
+         if (isPinned && !hasAnimationLeash && !isWindowPositioningLocked() && !mIsDragging
+                 && mTask.mSurfaceControl != null && mTask.mSurfaceControl.isValid()) {

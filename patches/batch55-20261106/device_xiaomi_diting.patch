@@ -1,0 +1,14 @@
+diff --git a/overlay/Frameworks/res/values/config.xml b/overlay/Frameworks/res/values/config.xml
+index 71f3ef4..cf0cec3 100644
+--- a/overlay/Frameworks/res/values/config.xml
++++ b/overlay/Frameworks/res/values/config.xml
+@@ -307,4 +307,9 @@
+          @see https://www.w3.org/TR/SVG/paths.html#PathData
+          -->
+     <string name="config_mainBuiltInDisplayCutout" translatable="false">M 0,0 H -33 V 88 H 33 V 0 H 0 Z</string>
++    <!-- Official Youku 11.2.19 (926) advertises target 36 but obscures its search UI.
++         Do not inherit this compatibility exception after the application updates. -->
++    <string-array name="config_edgeToEdgeCompatibilityOverrides" translatable="false">
++        <item>com.youku.phone:926</item>
++    </string-array>
+ </resources>

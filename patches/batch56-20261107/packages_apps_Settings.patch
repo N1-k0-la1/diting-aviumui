@@ -1,0 +1,208 @@
+diff --git a/res/values-zh-rHK/avium_volume_steps.xml b/res/values-zh-rHK/avium_volume_steps.xml
+new file mode 100644
+index 0000000..3ad486f
+--- /dev/null
++++ b/res/values-zh-rHK/avium_volume_steps.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="avium_volume_steps_title">音量調節檔位</string>
++    <string name="avium_volume_steps_fine">30檔精細音量</string>
++    <string name="avium_volume_steps_summary">關閉為15檔，開啟為30檔；媒體、通話、鈴聲、通知和鬧鐘可分別設定。藍牙通話的實際精度受耳機協議限制。</string>
++    <string-array name="avium_volume_steps_entries">
++        <item>跟隨全域</item><item>7檔</item><item>15檔</item><item>30檔</item>
++    </string-array>
++</resources>
+diff --git a/res/values-zh-rHK/mini_window_controls.xml b/res/values-zh-rHK/mini_window_controls.xml
+new file mode 100644
+index 0000000..3fdf0d5
+--- /dev/null
++++ b/res/values-zh-rHK/mini_window_controls.xml
+@@ -0,0 +1,15 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_controls_title">小窗與控制列</string>
++    <string name="mini_window_size_category">視窗大小</string>
++    <string name="mini_window_default_scale">預設小窗大小</string>
++    <string name="mini_window_default_scale_summary">套用至新開啟的小窗；已有視窗可拖動圓角把手調整大小。</string>
++    <string name="mini_window_resize_corner">縮放把手位置</string>
++    <string name="mini_window_transparency_category">控制列透明度</string>
++    <string name="mini_window_nav_transparency">底部導覽列透明度</string>
++    <string name="mini_window_resize_transparency">縮放把手透明度</string>
++    <string name="mini_window_transparency_summary" formatted="false">0%為不透明，100%為完全透明；觸控區域保持不變。最多可同時保留三個小窗。</string>
++    <string name="mini_window_percent">%1$d%%</string>
++    <string-array name="mini_window_corners"><item>左上</item><item>右上</item><item>右下</item><item>左下</item></string-array>
++</resources>
+diff --git a/res/values-zh-rHK/mini_window_gesture_hint.xml b/res/values-zh-rHK/mini_window_gesture_hint.xml
+new file mode 100644
+index 0000000..f3bd8e5
+--- /dev/null
++++ b/res/values-zh-rHK/mini_window_gesture_hint.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_gesture_hint_title">鬆手進入小窗提示</string>
++    <string-array name="mini_window_gesture_hint_entries"><item>顯示</item><item>隱藏</item></string-array>
++    <string-array name="mini_window_gesture_hint_values"><item>1</item><item>0</item></string-array>
++</resources>
+diff --git a/res/values-zh-rHK/mini_window_numeric_controls.xml b/res/values-zh-rHK/mini_window_numeric_controls.xml
+new file mode 100644
+index 0000000..14f0e3c
+--- /dev/null
++++ b/res/values-zh-rHK/mini_window_numeric_controls.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_reset_description">將%1$s還原為預設%2$d%%</string>
++    <string name="mini_window_info_description">查看%1$s的計算說明</string>
++    <string name="mini_window_scale_calculation" formatted="false">100%表示按螢幕方向和視窗類型計算出的預設小窗大小。目前數值是在預設尺寸基礎上縮放70%至130%，不是佔整個螢幕的百分比。重置還原100%；點選百分比可輸入數值。</string>
++    <string name="mini_window_transparency_calculation" formatted="false">0%完全不透明，100%使控制列不可見。不透明度＝100%－透明度。即使完全透明，觸控區域仍保留。重置還原0%；點選百分比可輸入數值。</string>
++</resources>
+diff --git a/res/values-zh-rHK/mini_window_outside_tap.xml b/res/values-zh-rHK/mini_window_outside_tap.xml
+new file mode 100644
+index 0000000..9a52fba
+--- /dev/null
++++ b/res/values-zh-rHK/mini_window_outside_tap.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Copyright (C) 2026 The AviumUI Project; SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_outside_tap_title">點選小窗外部時</string>
++    <string-array name="mini_window_outside_tap_entries">
++        <item>保持小窗狀態</item><item>縮小全部小窗</item>
++    </string-array>
++</resources>
+diff --git a/res/values-zh-rHK/mini_window_percent_editor.xml b/res/values-zh-rHK/mini_window_percent_editor.xml
+new file mode 100644
+index 0000000..9e225c7
+--- /dev/null
++++ b/res/values-zh-rHK/mini_window_percent_editor.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_percent_edit_hint">PS：點選百分比數字，即可輸入修改尺寸或透明度。</string>
++    <string name="mini_window_percent_range">請輸入 %1$d–%2$d 之間的整數。</string>
++    <string name="mini_window_percent_edit_description">%1$s：%2$d%%。點選輸入修改。</string>
++</resources>
+diff --git a/res/values-zh-rHK/mini_window_related.xml b/res/values-zh-rHK/mini_window_related.xml
+new file mode 100644
+index 0000000..18c1ef6
+--- /dev/null
++++ b/res/values-zh-rHK/mini_window_related.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Copyright (C) 2026 The AviumUI Project; SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_related_settings">您可能還在找</string>
++    <string name="mini_window_lightweight_settings">輕量小窗 Next 設定</string>
++    <string name="mini_window_lightweight_summary">側邊欄、啟動手勢與通知小窗</string>
++</resources>
+diff --git a/res/values-zh-rTW/avium_volume_steps.xml b/res/values-zh-rTW/avium_volume_steps.xml
+new file mode 100644
+index 0000000..3ad486f
+--- /dev/null
++++ b/res/values-zh-rTW/avium_volume_steps.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="avium_volume_steps_title">音量調節檔位</string>
++    <string name="avium_volume_steps_fine">30檔精細音量</string>
++    <string name="avium_volume_steps_summary">關閉為15檔，開啟為30檔；媒體、通話、鈴聲、通知和鬧鐘可分別設定。藍牙通話的實際精度受耳機協議限制。</string>
++    <string-array name="avium_volume_steps_entries">
++        <item>跟隨全域</item><item>7檔</item><item>15檔</item><item>30檔</item>
++    </string-array>
++</resources>
+diff --git a/res/values-zh-rTW/mini_window_controls.xml b/res/values-zh-rTW/mini_window_controls.xml
+new file mode 100644
+index 0000000..3fdf0d5
+--- /dev/null
++++ b/res/values-zh-rTW/mini_window_controls.xml
+@@ -0,0 +1,15 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_controls_title">小窗與控制列</string>
++    <string name="mini_window_size_category">視窗大小</string>
++    <string name="mini_window_default_scale">預設小窗大小</string>
++    <string name="mini_window_default_scale_summary">套用至新開啟的小窗；已有視窗可拖動圓角把手調整大小。</string>
++    <string name="mini_window_resize_corner">縮放把手位置</string>
++    <string name="mini_window_transparency_category">控制列透明度</string>
++    <string name="mini_window_nav_transparency">底部導覽列透明度</string>
++    <string name="mini_window_resize_transparency">縮放把手透明度</string>
++    <string name="mini_window_transparency_summary" formatted="false">0%為不透明，100%為完全透明；觸控區域保持不變。最多可同時保留三個小窗。</string>
++    <string name="mini_window_percent">%1$d%%</string>
++    <string-array name="mini_window_corners"><item>左上</item><item>右上</item><item>右下</item><item>左下</item></string-array>
++</resources>
+diff --git a/res/values-zh-rTW/mini_window_gesture_hint.xml b/res/values-zh-rTW/mini_window_gesture_hint.xml
+new file mode 100644
+index 0000000..f3bd8e5
+--- /dev/null
++++ b/res/values-zh-rTW/mini_window_gesture_hint.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_gesture_hint_title">鬆手進入小窗提示</string>
++    <string-array name="mini_window_gesture_hint_entries"><item>顯示</item><item>隱藏</item></string-array>
++    <string-array name="mini_window_gesture_hint_values"><item>1</item><item>0</item></string-array>
++</resources>
+diff --git a/res/values-zh-rTW/mini_window_numeric_controls.xml b/res/values-zh-rTW/mini_window_numeric_controls.xml
+new file mode 100644
+index 0000000..14f0e3c
+--- /dev/null
++++ b/res/values-zh-rTW/mini_window_numeric_controls.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_reset_description">將%1$s還原為預設%2$d%%</string>
++    <string name="mini_window_info_description">查看%1$s的計算說明</string>
++    <string name="mini_window_scale_calculation" formatted="false">100%表示按螢幕方向和視窗類型計算出的預設小窗大小。目前數值是在預設尺寸基礎上縮放70%至130%，不是佔整個螢幕的百分比。重置還原100%；點選百分比可輸入數值。</string>
++    <string name="mini_window_transparency_calculation" formatted="false">0%完全不透明，100%使控制列不可見。不透明度＝100%－透明度。即使完全透明，觸控區域仍保留。重置還原0%；點選百分比可輸入數值。</string>
++</resources>
+diff --git a/res/values-zh-rTW/mini_window_outside_tap.xml b/res/values-zh-rTW/mini_window_outside_tap.xml
+new file mode 100644
+index 0000000..9a52fba
+--- /dev/null
++++ b/res/values-zh-rTW/mini_window_outside_tap.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Copyright (C) 2026 The AviumUI Project; SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_outside_tap_title">點選小窗外部時</string>
++    <string-array name="mini_window_outside_tap_entries">
++        <item>保持小窗狀態</item><item>縮小全部小窗</item>
++    </string-array>
++</resources>
+diff --git a/res/values-zh-rTW/mini_window_percent_editor.xml b/res/values-zh-rTW/mini_window_percent_editor.xml
+new file mode 100644
+index 0000000..9e225c7
+--- /dev/null
++++ b/res/values-zh-rTW/mini_window_percent_editor.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_percent_edit_hint">PS：點選百分比數字，即可輸入修改尺寸或透明度。</string>
++    <string name="mini_window_percent_range">請輸入 %1$d–%2$d 之間的整數。</string>
++    <string name="mini_window_percent_edit_description">%1$s：%2$d%%。點選輸入修改。</string>
++</resources>
+diff --git a/res/values-zh-rTW/mini_window_related.xml b/res/values-zh-rTW/mini_window_related.xml
+new file mode 100644
+index 0000000..18c1ef6
+--- /dev/null
++++ b/res/values-zh-rTW/mini_window_related.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Copyright (C) 2026 The AviumUI Project; SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_related_settings">您可能還在找</string>
++    <string name="mini_window_lightweight_settings">輕量小窗 Next 設定</string>
++    <string name="mini_window_lightweight_summary">側邊欄、啟動手勢與通知小窗</string>
++</resources>

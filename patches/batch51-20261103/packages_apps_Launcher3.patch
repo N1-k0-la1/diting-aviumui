@@ -1,0 +1,72 @@
+diff --git a/quickstep/src/com/android/quickstep/util/SurfaceTransactionApplier.java b/quickstep/src/com/android/quickstep/util/SurfaceTransactionApplier.java
+index fbf4e2e..619df12 100644
+--- a/quickstep/src/com/android/quickstep/util/SurfaceTransactionApplier.java
++++ b/quickstep/src/com/android/quickstep/util/SurfaceTransactionApplier.java
+@@ -43,6 +43,23 @@ public class SurfaceTransactionApplier extends ReleaseCheck {
+     private ViewRootImpl mTargetViewRootImpl;
+ 
+     private int mLastSequenceNumber = 0;
++    private int mLastCommitSequence;
++    private final CommitReleaseCheck mCommitReleaseCheck = new CommitReleaseCheck();
++
++    private static final class CommitReleaseCheck extends ReleaseCheck {
++        void setReady(boolean ready) { setCanRelease(ready); }
++    }
++
++    /** The ordinary release check only means RenderThread submitted the frame. */
++    public ReleaseCheck getLastTransactionCommitCheck() { return mCommitReleaseCheck; }
++
++    private void trackCommit(Transaction transaction) {
++        final int sequence = ++mLastCommitSequence;
++        mCommitReleaseCheck.setReady(false);
++        transaction.addTransactionCommittedListener(mApplyHandler::post, () -> {
++            if (sequence == mLastCommitSequence) mCommitReleaseCheck.setReady(true);
++        });
++    }
+ 
+     /**
+      * @param targetView The view in the surface that acts as synchronization anchor.
+@@ -69,6 +86,7 @@ public class SurfaceTransactionApplier extends ReleaseCheck {
+         }
+         mApplyHandler = new Handler(this::onApplyMessage);
+         setCanRelease(true);
++        mCommitReleaseCheck.setReady(true);
+     }
+ 
+     private void initialize(View view) {
+@@ -93,7 +111,9 @@ public class SurfaceTransactionApplier extends ReleaseCheck {
+      */
+     public void scheduleApply(SurfaceTransaction params) {
+         if (!mInitialized) {
+-            params.getTransaction().apply();
++            final Transaction transaction = params.getTransaction();
++            trackCommit(transaction);
++            transaction.apply();
+             return;
+         }
+         View view = mTargetViewRootImpl.getView();
+@@ -101,6 +121,7 @@ public class SurfaceTransactionApplier extends ReleaseCheck {
+             return;
+         }
+         Transaction t = params.getTransaction();
++        trackCommit(t);
+ 
+         mLastSequenceNumber++;
+         final int toApplySeqNo = mLastSequenceNumber;
+diff --git a/quickstep/src/com/android/quickstep/util/TransformParams.java b/quickstep/src/com/android/quickstep/util/TransformParams.java
+index 7aa038d..fe99b59 100644
+--- a/quickstep/src/com/android/quickstep/util/TransformParams.java
++++ b/quickstep/src/com/android/quickstep/util/TransformParams.java
+@@ -131,9 +131,10 @@ public class TransformParams {
+         return this;
+     }
+ 
+-    /** Fence for draining queued RenderThread surface updates before a task handoff. */
++    /** Fence for compositor commitment of the last queued surface update before task handoff. */
+     public com.android.quickstep.RemoteAnimationTargets.ReleaseCheck getSyncTransactionReleaseCheck() {
+-        return mSyncTransactionApplier;
++        return mSyncTransactionApplier == null ? null
++                : mSyncTransactionApplier.getLastTransactionCommitCheck();
+     }
+ 
+     /**

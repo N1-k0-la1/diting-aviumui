@@ -1,0 +1,492 @@
+diff --git a/services/core/java/com/android/server/wm/ActivityRecordInputSink.java b/services/core/java/com/android/server/wm/ActivityRecordInputSink.java
+index d5d912d81..1da1b4fba 100644
+--- a/services/core/java/com/android/server/wm/ActivityRecordInputSink.java
++++ b/services/core/java/com/android/server/wm/ActivityRecordInputSink.java
+@@ -123,6 +123,18 @@ class ActivityRecordInputSink {
+         }
+         mInputWindowHandleWrapper.setDisplayId(mActivityRecord.getDisplayId());
+ 
++        if (PopUpWindowController.getInstance().shouldBlockMiniWindowAppInput(
++                mActivityRecord.getTask())) {
++            // The trusted compact/presentation control layer owns this task's
++            // whole touch region. Its app windows are already NOT_TOUCHABLE;
++            // an input sink with NO_INPUT_CHANNEL must not swallow those taps
++            // before they reach the control layer. Expanded/fullscreen windows
++            // retain all normal same-UID/embedding touch-occlusion protection.
++            mInputWindowHandleWrapper.setInputConfigMasked(InputConfig.NOT_TOUCHABLE,
++                    InputConfig.NOT_TOUCHABLE);
++            return mInputWindowHandleWrapper;
++        }
++
+         if (blockTouchesFromTop) {
+             // Early return if the caller explicitly specifies that an input sink is required on top
+             // of the Activity to intercept the touch events.
+diff --git a/services/core/java/com/android/server/wm/MiniWindowRotationPolicy.java b/services/core/java/com/android/server/wm/MiniWindowRotationPolicy.java
+new file mode 100644
+index 000000000..f79693d20
+--- /dev/null
++++ b/services/core/java/com/android/server/wm/MiniWindowRotationPolicy.java
+@@ -0,0 +1,38 @@
++/* Copyright (C) 2026 The AviumUI Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.server.wm;
++
++/** Center-pivot rotation followed by relocation; no window-manager state or surface ownership. */
++final class MiniWindowRotationPolicy {
++    static final class Pose {
++        float a, b, c, d, x, y, left, top, right, bottom;
++    }
++
++    private static float ease(float t) {
++        t = Math.max(0f, Math.min(1f, t));
++        return t * t * (3f - 2f * t);
++    }
++
++    static void frame(float fromX, float fromY, float toX, float toY,
++            int width, int height, float fromScaleX, float fromScaleY, float toScale,
++            float fromDegrees, float progress, Pose out) {
++        final float turn = ease(progress * 2f);
++        final float move = ease((progress - .5f) * 2f);
++        final double angle = Math.toRadians(fromDegrees * (1f - turn));
++        final float sx = fromScaleX + (toScale - fromScaleX) * move;
++        final float sy = fromScaleY + (toScale - fromScaleY) * move;
++        final float cx = fromX + (toX - fromX) * move;
++        final float cy = fromY + (toY - fromY) * move;
++        out.a = (float) Math.cos(angle) * sx;
++        out.b = -(float) Math.sin(angle) * sy;
++        out.c = (float) Math.sin(angle) * sx;
++        out.d = (float) Math.cos(angle) * sy;
++        out.x = cx - (out.a * width + out.b * height) / 2f;
++        out.y = cy - (out.c * width + out.d * height) / 2f;
++        final float extentX = (Math.abs(out.a) * width + Math.abs(out.b) * height) / 2f;
++        final float extentY = (Math.abs(out.c) * width + Math.abs(out.d) * height) / 2f;
++        out.left = cx - extentX; out.right = cx + extentX;
++        out.top = cy - extentY; out.bottom = cy + extentY;
++    }
++}
+diff --git a/services/core/java/com/android/server/wm/PopUpAnimationController.java b/services/core/java/com/android/server/wm/PopUpAnimationController.java
+index c2169999a..410cf29a8 100644
+--- a/services/core/java/com/android/server/wm/PopUpAnimationController.java
++++ b/services/core/java/com/android/server/wm/PopUpAnimationController.java
+@@ -516,6 +516,75 @@ class PopUpAnimationController {
+         }
+     }
+ 
++    void playMiniRotationPresentationAnimation(Rect start, Rect end, int width,
++            int height, float startRotation, float endScale) {
++        final Rect from = new Rect(start), to = new Rect(end);
++        final boolean quarter = Math.abs(startRotation) == 90f;
++        final float sx = (float) (quarter ? from.height() : from.width()) / width;
++        final float sy = (float) (quarter ? from.width() : from.height()) / height;
++        synchronized (mLock) {
++            mMiniPresentationAnimating = true;
++            mCurrentAnimBounds = new Rect(from);
++            mCurrentAnimX = from.left; mCurrentAnimY = from.top;
++            mCurrentAnimScale = sx; mHasAnimPosition = true;
++            runAnimationCommand(() -> {
++                final int generation = ++mResizeAnimationGeneration;
++                mMiniPresentationAnimating = true;
++                final MiniWindowRotationPolicy.Pose pose = new MiniWindowRotationPolicy.Pose();
++                final ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
++                mResizeAnimator = animator;
++                animator.addUpdateListener(value -> {
++                    synchronized (mLock) {
++                        if (generation != mResizeAnimationGeneration || mIsCancelling) return;
++                        final Task task = mTask;
++                        if (task == null || task.mSurfaceControl == null
++                                || !task.mSurfaceControl.isValid() || mFrameTransaction == null) return;
++                        MiniWindowRotationPolicy.frame(from.exactCenterX(), from.exactCenterY(),
++                                to.exactCenterX(), to.exactCenterY(), width, height, sx, sy,
++                                endScale, startRotation, (float) value.getAnimatedValue(), pose);
++                        final SurfaceControl surface = task.mSurfaceControl;
++                        mFrameTransaction.setMatrix(surface, pose.a, pose.c, pose.b, pose.d)
++                                .setPosition(surface, pose.x, pose.y)
++                                .setWindowCrop(surface, width, height)
++                                .setCornerRadius(surface, task.mWindowContainerExt
++                                        .getTaskWindowSurfaceInfo().getCornerRadius())
++                                .show(surface).setFrameTimelineVsync(mChoreographer.getVsyncId());
++                        mCurrentAnimBounds = new Rect((int) Math.floor(pose.left),
++                                (int) Math.floor(pose.top), (int) Math.ceil(pose.right),
++                                (int) Math.ceil(pose.bottom));
++                        mCurrentAnimX = mCurrentAnimBounds.left;
++                        mCurrentAnimY = mCurrentAnimBounds.top;
++                        mCurrentAnimScale = (float) Math.hypot(pose.a, pose.c);
++                        mHasAnimPosition = true;
++                        scheduleApplyTransaction();
++                        DimmerWindow.getInstance().onResizeChanged();
++                    }
++                });
++                animator.addListener(new AnimatorListenerAdapter() {
++                    @Override public void onAnimationEnd(Animator animation) {
++                        synchronized (mLock) {
++                            if (generation != mResizeAnimationGeneration || mIsCancelling) return;
++                            mMiniPresentationAnimating = false;
++                            mIsAnimating = false;
++                            mHasAnimPosition = false;
++                        }
++                        mService.mAnimationHandler.post(() -> {
++                            synchronized (mService.mGlobalLock) {
++                                mService.scheduleAnimationLocked();
++                                if (mTask != null) mTask.mWindowContainerExt
++                                        .getTaskWindowSurfaceInfo().updateMiniWindowInput();
++                                DimmerWindow.getInstance().onResizeChanged();
++                            }
++                        });
++                    }
++                });
++                animator.setDuration(ANIMATION_SCALE_DURATION);
++                animator.setInterpolator(new android.view.animation.LinearInterpolator());
++                animator.start();
++            });
++        }
++    }
++
+     void playResizeAnimation(Point startPos, Point endPos,
+             int boundWidth, int boundHeight,
+             float startWinScale, float endWinScale,
+diff --git a/services/core/java/com/android/server/wm/PopUpWindowController.java b/services/core/java/com/android/server/wm/PopUpWindowController.java
+index 3a1030e1e..761318a42 100644
+--- a/services/core/java/com/android/server/wm/PopUpWindowController.java
++++ b/services/core/java/com/android/server/wm/PopUpWindowController.java
+@@ -684,7 +684,10 @@ public class PopUpWindowController {
+     }
+ 
+     boolean shouldBlockMiniWindowAppInput(WindowState window) {
+-        final Task task = window.getTask();
++        return shouldBlockMiniWindowAppInput(window.getTask());
++    }
++
++    boolean shouldBlockMiniWindowAppInput(Task task) {
+         final Task root = task != null ? task.getRootTask() : null;
+         if (root == null || !root.getWindowConfiguration().isMiniExtWindowMode()) return false;
+         final TaskWindowSurfaceInfo info = root.mWindowContainerExt.getTaskWindowSurfaceInfo();
+diff --git a/services/core/java/com/android/server/wm/RefreshRatePolicy.java b/services/core/java/com/android/server/wm/RefreshRatePolicy.java
+index 5ce8a32aa..f449e8ccb 100644
+--- a/services/core/java/com/android/server/wm/RefreshRatePolicy.java
++++ b/services/core/java/com/android/server/wm/RefreshRatePolicy.java
+@@ -298,6 +298,17 @@ class RefreshRatePolicy {
+         return 0;
+     }
+ 
++    private boolean shouldApplyCameraRefreshRateLimit(WindowState w) {
++        final Task task = w.getTask();
++        final Task root = task != null ? task.getRootTask() : null;
++        if (root == null || !root.getWindowConfiguration().isMiniExtWindowMode()) return true;
++        // CameraServiceProxy's package range protects the capture cadence in
++        // fullscreen. Its upper limit must not throttle Home/other focused apps
++        // merely because a background/compact mini keeps its camera preview alive.
++        return w.isFocused() && !PopUpWindowController.getInstance()
++                .shouldBlockMiniWindowAppInput(root);
++    }
++
+     float getPreferredMaxRefreshRate(WindowState w) {
+         // If app is animating, it's not able to control refresh rate because we want the animation
+         // to run in default refresh rate.
+@@ -312,7 +323,7 @@ class RefreshRatePolicy {
+         final String packageName = w.getOwningPackage();
+         // If app is using Camera, force it to default (lower) refresh rate.
+         RefreshRateRange range = mNonHighRefreshRatePackages.get(packageName);
+-        if (range != null) {
++        if (range != null && shouldApplyCameraRefreshRateLimit(w)) {
+             return range.max;
+         }
+ 
+diff --git a/services/core/java/com/android/server/wm/Task.java b/services/core/java/com/android/server/wm/Task.java
+index a8312b709..f2709d819 100644
+--- a/services/core/java/com/android/server/wm/Task.java
++++ b/services/core/java/com/android/server/wm/Task.java
+@@ -2135,6 +2135,10 @@ class Task extends TaskFragment {
+         mTmpPrevBounds.set(getBounds());
+         final boolean wasInMultiWindowMode = inMultiWindowMode();
+         final boolean wasInPictureInPicture = inPinnedWindowingMode();
++        final int requestedMode = getRequestedOverrideWindowingMode();
++        mWindowContainerExt.captureExternalWindowingModeChange(prevWinMode,
++                requestedMode != WINDOWING_MODE_UNDEFINED ? requestedMode
++                        : newParentConfig.windowConfiguration.getWindowingMode());
+         super.onConfigurationChanged(newParentConfig);
+         if (mDisplayContent == null) {
+             // This should be initializing from Task.Builder. The onConfigurationChanged will be
+diff --git a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+index 644b24dcc..ae8fcface 100644
+--- a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
++++ b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+@@ -93,11 +93,24 @@ class TaskWindowSurfaceInfo {
+ 
+     void updateMiniWindowInput() {
+         if (mTask != null && mTask.mDisplayContent != null) {
++            mTask.forAllActivities(activity -> {
++                if (activity.isVisible()) {
++                    activity.mActivityRecordInputSink.applyChangesToSurfaceIfChanged(
++                            activity.getPendingTransaction());
++                }
++            });
++            mService.scheduleAnimationLocked();
++            // Compact/expanded presentation also changes whether camera's
++            // temporary maximum refresh-rate vote should affect the display.
++            mService.requestTraversal();
+             mTask.mDisplayContent.getInputMonitor().updateInputWindowsLw(true);
+         }
+     }
+     void requestMiniWindowPlacement() { mMiniPlacementPending = true; }
+-    void cancelPendingDisplayPresentation() { mPendingDisplayPresentation = null; }
++    void cancelPendingDisplayPresentation() {
++        mPendingDisplayPresentation = null;
++        mPendingDisplayRotation = 0f;
++    }
+ 
+     int getMiniStaggerSlot() { return mMiniStaggerSlot; }
+     void setMiniStaggerSlot(int slot) { mMiniStaggerSlot = slot; }
+@@ -330,6 +343,11 @@ class TaskWindowSurfaceInfo {
+         return mTransitionInfoExt.getPopUpViewInfo();
+     }
+ 
++    PopUpViewInfo takePopUpViewInfo() {
++        return mTask.mDisplayContent == null ? null : mTransitionInfoExt.takePopUpViewInfo(
++                this, mTask.mDisplayContent.getDisplayInfo());
++    }
++
+     void setWindowSurfaceScaleDrag(float scale, Rect displayBound, boolean isLandscape) {
+         if (mWindowSurfaceScale != scale) {
+             mWindowSurfaceScale = scale;
+@@ -499,7 +517,9 @@ class TaskWindowSurfaceInfo {
+     }
+ 
+     private final Rect mMiniDisplayBounds = new Rect();
++    private int mMiniDisplayRotation = -1;
+     private Rect mPendingDisplayPresentation;
++    private float mPendingDisplayRotation;
+     private final Rect mLastMiniSurfaceBounds = new Rect();
+ 
+     // Called while building the transition finish transaction, under WM lock.
+@@ -511,6 +531,11 @@ class TaskWindowSurfaceInfo {
+         final Rect bounds = mTask.getBounds();
+         if (rendered.isEmpty() || bounds.isEmpty()) return;
+         final Rect parent = mTask.getParent().getBounds();
++        if (mPendingDisplayPresentation != null && mPendingDisplayRotation != 0f) {
++            applyMiniRotationStart(t, surface, rendered, parent.left, parent.top);
++            invalidateSurfaceGeometry();
++            return;
++        }
+         t.setPosition(surface, rendered.left - parent.left, rendered.top - parent.top)
+                 .setMatrix(surface, (float) rendered.width() / bounds.width(), 0, 0,
+                         (float) rendered.height() / bounds.height())
+@@ -519,6 +544,23 @@ class TaskWindowSurfaceInfo {
+         invalidateSurfaceGeometry();
+     }
+ 
++    private void applyMiniRotationStart(SurfaceControl.Transaction t, SurfaceControl surface,
++            Rect from, int parentX, int parentY) {
++        final Rect bounds = mTask.getBounds();
++        final boolean quarter = Math.abs(mPendingDisplayRotation) == 90f;
++        final float sx = (float) (quarter ? from.height() : from.width()) / bounds.width();
++        final float sy = (float) (quarter ? from.width() : from.height()) / bounds.height();
++        final MiniWindowRotationPolicy.Pose pose = new MiniWindowRotationPolicy.Pose();
++        MiniWindowRotationPolicy.frame(from.exactCenterX(), from.exactCenterY(),
++                from.exactCenterX(), from.exactCenterY(), bounds.width(), bounds.height(),
++                sx, sy, getWindowSurfaceRealScale(), mPendingDisplayRotation, 0f, pose);
++        // SurfaceControl's float overload orders skew-Y before skew-X.
++        t.setMatrix(surface, pose.a, pose.c, pose.b, pose.d)
++                .setPosition(surface, pose.x - parentX, pose.y - parentY)
++                .setWindowCrop(surface, bounds.width(), bounds.height())
++                .setCornerRadius(surface, mCornerRadius);
++    }
++
+     private int getMiniWindowFooterHeight(float scale) {
+         if (mMiniWindowCompact) return 0;
+         final android.content.res.Resources resources = mService.mContext.getResources();
+@@ -582,16 +624,18 @@ class TaskWindowSurfaceInfo {
+         setWindowSurfaceScaleFactor(factor);
+         setWindowCenterPosition(constrained);
+         mMiniDisplayBounds.set(display);
++        mMiniDisplayRotation = mTask.mDisplayContent.getRotation();
+     }
+ 
+     void onWindowingModeChanged(int preWindowMode) {
++        mTransitionInfoExt.invalidatePopUpViewInfo();
+         final WindowConfiguration winConfig = mTask.getConfiguration().windowConfiguration;
+         final boolean isMiniWindow = winConfig.isMiniExtWindowMode();
+         final boolean isPopUpWindow = winConfig.isPopUpWindowMode();
+         final boolean isPrevMiniWindow = WindowConfiguration.isMiniExtWindowMode(preWindowMode);
+         final boolean isPrevPopUpWindow = WindowConfiguration.isPopUpWindowMode(preWindowMode);
+         if (isPrevMiniWindow && !isMiniWindow) {
+-            mPendingDisplayPresentation = null;
++            cancelPendingDisplayPresentation();
+             mLastMiniSurfaceBounds.setEmpty();
+             mMiniWindowCompact = false;
+             mMiniStaggerSlot = -1;
+@@ -717,7 +761,10 @@ class TaskWindowSurfaceInfo {
+         final Point center = getWindowCenterPosition();
+         final boolean displayChanged = !mMiniDisplayBounds.isEmpty()
+                 && !mMiniDisplayBounds.equals(display);
+-        if (displayChanged && !mLastMiniSurfaceBounds.isEmpty()) {
++        final int rotation = mTask.mDisplayContent.getRotation();
++        final int delta = mMiniDisplayRotation < 0 ? 0
++                : android.util.RotationUtils.deltaRotation(mMiniDisplayRotation, rotation);
++        if ((displayChanged || delta != 0) && !mLastMiniSurfaceBounds.isEmpty()) {
+             // Preserve the last displayed rectangle, not a fresh calculation
+             // using the already changed task bounds. The first settled frame
+             // starts the relocation; config/rotation's second callback cannot
+@@ -726,6 +773,12 @@ class TaskWindowSurfaceInfo {
+                     ? mPopUpAnimationController.getCurrentAnimBounds() : null;
+             mPendingDisplayPresentation = frame != null && !frame.isEmpty()
+                     ? frame : new Rect(mLastMiniSurfaceBounds);
++            // Express the old on-screen card in the new display basis before
++            // animating it upright. Merely reusing its old x/y snaps orientation.
++            android.util.RotationUtils.rotateBounds(mPendingDisplayPresentation,
++                    mMiniDisplayBounds, delta);
++            mPendingDisplayRotation = delta == 3 ? 90f : delta == 1 ? -90f
++                    : delta == 2 ? 180f : 0f;
+         }
+         if (displayChanged) {
+             center.x = display.left + Math.round((float)
+@@ -740,7 +793,7 @@ class TaskWindowSurfaceInfo {
+             final Rect from = mPendingDisplayPresentation;
+             final Rect target = getTaskWindowSurfaceBounds();
+             if (from.isEmpty() || target.isEmpty()) {
+-                mPendingDisplayPresentation = null;
++                cancelPendingDisplayPresentation();
+             } else {
+                 // Keep the old physical size, fitting only if it cannot fit the
+                 // new display. This is a start pose, not the stored user size.
+@@ -751,7 +804,9 @@ class TaskWindowSurfaceInfo {
+                 final int left = Math.max(display.left, Math.min(display.right-width, from.left));
+                 final int top = Math.max(display.top, Math.min(display.bottom-height, from.top));
+                 from.set(left, top, left+width, top+height);
+-                if (from.equals(target)) mPendingDisplayPresentation = null;
++                if (from.equals(target) && mPendingDisplayRotation == 0f) {
++                    cancelPendingDisplayPresentation();
++                }
+             }
+         }
+     }
+@@ -892,16 +947,25 @@ class TaskWindowSurfaceInfo {
+                 && !isWindowPositioningLocked() && !mIsDragging
+                 && mPendingDisplayPresentation != null) {
+             final Rect from = mPendingDisplayPresentation;
+-            mPendingDisplayPresentation = null;
++            final float rotation = mPendingDisplayRotation;
+             final Rect taskBounds = mTask.getBounds();
+             if (!taskBounds.isEmpty()) {
+                 final float fromScale = (float) from.width() / taskBounds.width();
+                 // Cover the handoff frame in the same traversal that queues the
+                 // animation. No target-size frame is exposed before its start.
+-                t.setPosition(mTask.mSurfaceControl, from.left, from.top)
+-                        .setScale(mTask.mSurfaceControl, fromScale, fromScale)
+-                        .setWindowCrop(mTask.mSurfaceControl, taskBounds.width(), taskBounds.height());
+-                animateMiniWindowPresentation(from, fromScale);
++                if (rotation != 0f) {
++                    applyMiniRotationStart(t, mTask.mSurfaceControl, from, 0, 0);
++                    mPopUpAnimationController.playMiniRotationPresentationAnimation(
++                            from, getTaskWindowSurfaceBounds(), taskBounds.width(),
++                            taskBounds.height(), rotation, getWindowSurfaceRealScale());
++                    updateMiniWindowInput();
++                } else {
++                    t.setPosition(mTask.mSurfaceControl, from.left, from.top)
++                            .setScale(mTask.mSurfaceControl, fromScale, fromScale)
++                            .setWindowCrop(mTask.mSurfaceControl, taskBounds.width(), taskBounds.height());
++                    animateMiniWindowPresentation(from, fromScale);
++                }
++                cancelPendingDisplayPresentation();
+                 invalidateSurfaceGeometry();
+                 return;
+             }
+diff --git a/services/core/java/com/android/server/wm/Transition.java b/services/core/java/com/android/server/wm/Transition.java
+index 57b058c04..ef11d3fc7 100644
+--- a/services/core/java/com/android/server/wm/Transition.java
++++ b/services/core/java/com/android/server/wm/Transition.java
+@@ -3358,7 +3358,9 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
+                 change.setSnapshot(info.mSnapshot, info.mSnapshotLuma);
+             }
+ 
+-            info.mPopUpViewInfo = target.mWindowContainerExt.getPopUpViewInfo();
++            info.mPopUpViewInfo = change.hasFlags(TransitionInfo.FLAG_POP_UP_VIEW)
++                    ? target.mWindowContainerExt.takePopUpViewInfo(
++                            info.mWindowingMode, info.mAbsoluteBounds) : null;
+             if (info.mPopUpViewInfo != null) {
+                 change.setPopUpViewInfo(
+                         info.mPopUpViewInfo.mStartPos,
+diff --git a/services/core/java/com/android/server/wm/TransitionInfoExt.java b/services/core/java/com/android/server/wm/TransitionInfoExt.java
+index 527f99265..e62d892aa 100644
+--- a/services/core/java/com/android/server/wm/TransitionInfoExt.java
++++ b/services/core/java/com/android/server/wm/TransitionInfoExt.java
+@@ -23,7 +23,28 @@ public class TransitionInfoExt {
+ 
+     private static final String TAG = "TransitionInfoExt";
+ 
+-    private final PopUpViewInfo mPopUpViewInfo = new PopUpViewInfo();
++    private PopUpViewInfo mPopUpViewInfo = new PopUpViewInfo();
++    private boolean mPendingPopUpViewInfo;
++
++    void invalidatePopUpViewInfo() {
++        mPendingPopUpViewInfo = false;
++    }
++
++    PopUpViewInfo takePopUpViewInfo(TaskWindowSurfaceInfo info, DisplayInfo displayInfo) {
++        if (!mPendingPopUpViewInfo) return null;
++        // The start pose belongs to the captured old buffer/gesture. Resolve the
++        // end pose only when Shell receives it, after all config changes settle.
++        updateEndInfo(info, displayInfo);
++        mPendingPopUpViewInfo = false;
++        return mPopUpViewInfo;
++    }
++
++    private void updateEndInfo(TaskWindowSurfaceInfo info, DisplayInfo displayInfo) {
++        mPopUpViewInfo.mEndScale = getPositionAndScaleFormInfo(info, mPopUpViewInfo.mEndPos);
++        mPopUpViewInfo.mEndCornerRadius = getCornerRadiusFromInfo(info);
++        mPopUpViewInfo.mAppBounds.set(0, 0, displayInfo.appWidth, displayInfo.appHeight);
++        info.mTask.getBounds(mPopUpViewInfo.mWindowCrop);
++    }
+ 
+     private float getPositionAndScaleFormInfo(TaskWindowSurfaceInfo info, Point out) {
+         if (DEBUG_POP_UP) {
+@@ -68,6 +89,10 @@ public class TransitionInfoExt {
+     }
+ 
+     void setupPopUpViewInfo(TaskWindowSurfaceInfo freezeInfo, TaskWindowSurfaceInfo info, DisplayInfo displayInfo) {
++        // A previously sent ChangeInfo must not share mutable points/rectangles
++        // with a later transition of this task.
++        mPopUpViewInfo = new PopUpViewInfo();
++        mPendingPopUpViewInfo = true;
+         mPopUpViewInfo.mStartScale = getPositionAndScaleFormInfo(freezeInfo, mPopUpViewInfo.mStartPos);
+         mPopUpViewInfo.mEndScale = getPositionAndScaleFormInfo(info, mPopUpViewInfo.mEndPos);
+         mPopUpViewInfo.mStartCornerRadius = getCornerRadiusFromInfo(freezeInfo);
+diff --git a/services/core/java/com/android/server/wm/WindowContainerExt.java b/services/core/java/com/android/server/wm/WindowContainerExt.java
+index 722716e03..a668e2f1f 100644
+--- a/services/core/java/com/android/server/wm/WindowContainerExt.java
++++ b/services/core/java/com/android/server/wm/WindowContainerExt.java
+@@ -232,6 +232,34 @@ class WindowContainerExt implements SurfaceFreezerExt.Freezable, SurfaceAnimator
+         return mTaskWindowSurfaceInfo != null ? mTaskWindowSurfaceInfo.getPopUpViewInfo() : null;
+     }
+ 
++    void captureExternalWindowingModeChange(int previousMode, int nextMode) {
++        final Task task = mWc.asTask();
++        if (previousMode == nextMode || task == null || !task.isRootTask()
++                || mTaskWindowSurfaceInfo == null || !mTransitionController.isCollecting()
++                || (!WindowConfiguration.isPopUpWindowMode(previousMode)
++                        && !WindowConfiguration.isPopUpWindowMode(nextMode))) return;
++        // ActivityStarter and organizer WCTs do not call our prepareTransition.
++        // Capture before Task resolves its new bounds and resets compact state;
++        // leave token ownership to the original transition caller.
++        mFreezerExt.setPreFreezedWindowingMode(previousMode);
++        mFreezerExt.transitionFreeze(new Rect(mWc.getBounds()), mTaskWindowSurfaceInfo);
++    }
++
++    PopUpViewInfo takePopUpViewInfo(int previousMode, Rect previousBounds) {
++        if (mTaskWindowSurfaceInfo == null || mWc.getDisplayContent() == null) return null;
++        PopUpViewInfo result = mTaskWindowSurfaceInfo.takePopUpViewInfo();
++        if (result != null) return result;
++        TaskWindowSurfaceInfo start = mFreezerExt.takeFreezeTaskWindowSurfaceInfo();
++        if (start == null) {
++            // Unattached/new tasks may have no pre-change callback. Their
++            // ChangeInfo still owns the old logical bounds and mode.
++            start = new TaskWindowSurfaceInfo(mTaskWindowSurfaceInfo, previousMode);
++            start.setFrozenTaskBounds(previousBounds);
++        }
++        mTaskWindowSurfaceInfo.scheduleTransition(start, mWc.getDisplayContent().getDisplayInfo());
++        return mTaskWindowSurfaceInfo.takePopUpViewInfo();
++    }
++
+     void getPrevBounds(Rect rect) {
+         if (rect != null) {
+             rect.set(mPrevBounds);

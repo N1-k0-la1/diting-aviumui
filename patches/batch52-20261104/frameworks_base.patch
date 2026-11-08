@@ -1,0 +1,84 @@
+diff --git a/services/core/java/com/android/server/wm/PopUpSettingsConfig.java b/services/core/java/com/android/server/wm/PopUpSettingsConfig.java
+index c63ca71ca..7f3d4871a 100644
+--- a/services/core/java/com/android/server/wm/PopUpSettingsConfig.java
++++ b/services/core/java/com/android/server/wm/PopUpSettingsConfig.java
+@@ -24,13 +24,16 @@ import com.android.internal.util.android.PopUpSettingsHelper;
+ 
+ import org.rising.view.PopUpViewManager;
+ 
++import java.util.Set;
++
+ class PopUpSettingsConfig {
+ 
+     private static final String TAG = "PopUpSettingsConfig";
+ 
+-    // Default tap actions
+-    private static final int DEFAULT_SINGLE_TAP_ACTION = PopUpViewManager.TAP_ACTION_PIN_WINDOW;
+-    private static final int DEFAULT_DOUBLE_TAP_ACTION = PopUpViewManager.TAP_ACTION_EXIT;
++    // Initial cache mirrors the framework resource defaults. The settings helper
++    // resolves the actual resource/overlay defaults on each refresh.
++    private static final int DEFAULT_SINGLE_TAP_ACTION = PopUpViewManager.TAP_ACTION_EXIT;
++    private static final int DEFAULT_DOUBLE_TAP_ACTION = PopUpViewManager.TAP_ACTION_NOTHING;
+ 
+     private static class InstanceHolder {
+         private static final PopUpSettingsConfig INSTANCE = new PopUpSettingsConfig();
+@@ -40,14 +43,15 @@ class PopUpSettingsConfig {
+         return InstanceHolder.INSTANCE;
+     }
+ 
+-    private final ArraySet<String> mUserNotificationBlacklist = new ArraySet<>();
++    // Build each update locally and publish once; readers never observe a mutable set.
++    private volatile Set<String> mUserNotificationBlacklist = Set.of();
+ 
+     private Context mContext;
+     private Handler mHandler;
+     private SettingsObserver mObserver;
+ 
+-    private int mSingleTapAction = DEFAULT_SINGLE_TAP_ACTION;
+-    private int mDoubleTapAction = DEFAULT_DOUBLE_TAP_ACTION;
++    private volatile int mSingleTapAction = DEFAULT_SINGLE_TAP_ACTION;
++    private volatile int mDoubleTapAction = DEFAULT_DOUBLE_TAP_ACTION;
+     private volatile int mNavigationAlpha = 255;
+     private volatile int mResizeAlpha = 255;
+     private volatile int mResizeCorner = 2;
+@@ -86,24 +90,32 @@ class PopUpSettingsConfig {
+     }
+ 
+     private void updateNotificationBlacklist() {
+-        mUserNotificationBlacklist.clear();
+         if (mContext == null) {
+             Log.w(TAG, "Context is null, cannot update notification blacklist");
+             return;
+         }
+-        final String blacklist = PopUpSettingsHelper.getNotificationJumpBlacklist(mContext);
+-        if (TextUtils.isEmpty(blacklist)) {
++        final String blacklist;
++        try {
++            blacklist = PopUpSettingsHelper.getNotificationJumpBlacklist(mContext);
++        } catch (RuntimeException failure) {
++            Log.w(TAG, "Cannot read notification blacklist; keeping previous snapshot", failure);
+             return;
+         }
+-        final String[] apps = blacklist.split(";");
+-        for (String app : apps) {
+-            mUserNotificationBlacklist.add(app);
++        final ArraySet<String> next = new ArraySet<>();
++        if (!TextUtils.isEmpty(blacklist)) {
++            // Preserve the stored semicolon format used by the application selector.
++            for (String app : blacklist.split(";")) {
++                final String packageName = app.trim();
++                if (!packageName.isEmpty()) next.add(packageName);
++            }
+         }
++        mUserNotificationBlacklist = Set.copyOf(next);
+     }
+ 
+     boolean inNotificationBlacklist(String packageName) {
+-        return PopUpViewManager.inSystemNotificationBlacklist(packageName) ||
+-                mUserNotificationBlacklist.contains(packageName);
++        return !TextUtils.isEmpty(packageName)
++                && (PopUpViewManager.inSystemNotificationBlacklist(packageName)
++                        || mUserNotificationBlacklist.contains(packageName));
+     }
+ 
+     int getSingleTapAction() {

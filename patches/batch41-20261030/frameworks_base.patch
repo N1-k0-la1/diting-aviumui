@@ -1,0 +1,225 @@
+diff --git a/services/core/java/com/android/server/wm/MiniWindowPlacementPolicy.java b/services/core/java/com/android/server/wm/MiniWindowPlacementPolicy.java
+new file mode 100644
+index 000000000..fe5dd0517
+--- /dev/null
++++ b/services/core/java/com/android/server/wm/MiniWindowPlacementPolicy.java
+@@ -0,0 +1,87 @@
++/* Copyright (C) 2026 diting AviumUI contributors
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.server.wm;
++
++import android.graphics.Point;
++import android.graphics.Rect;
++
++import java.util.ArrayList;
++import java.util.List;
++
++/** Placement of a new mini window; no existing task is moved or resized. */
++final class MiniWindowPlacementPolicy {
++    private MiniWindowPlacementPolicy() {}
++
++    static Point chooseCenter(Rect movement, int width, int height, int footerHeight,
++            List<Rect> occupied, Point preferred, int gap) {
++        final Point result = new Point(preferred);
++        if (movement.isEmpty() || width <= 0 || height <= 0) return result;
++        final int halfWidth = (width + 1) / 2;
++        final int halfHeight = (height + 1) / 2;
++        final int minX = width >= movement.width() ? movement.centerX()
++                : movement.left + halfWidth;
++        final int maxX = width >= movement.width() ? minX : movement.right - halfWidth;
++        final int minY = height >= movement.height() ? movement.centerY()
++                : movement.top + halfHeight;
++        final int maxY = height >= movement.height() ? minY : movement.bottom - halfHeight;
++        final ArrayList<Integer> xs = new ArrayList<>();
++        final ArrayList<Integer> ys = new ArrayList<>();
++        xs.add(preferred.x); xs.add(minX); xs.add(maxX);
++        ys.add(preferred.y); ys.add(minY); ys.add(maxY);
++        for (Rect other : occupied) {
++            if (other.isEmpty()) continue;
++            // Include exact edges as well as spaced edges. A slot can fit the
++            // window exactly even when the preferred visual gap cannot fit.
++            xs.add(other.left - (width - halfWidth));
++            xs.add(other.right + halfWidth);
++            ys.add(other.top - (height - halfHeight + footerHeight));
++            ys.add(other.bottom + halfHeight);
++            xs.add(other.left - gap - (width - halfWidth));
++            xs.add(other.right + gap + halfWidth);
++            ys.add(other.top - gap - (height - halfHeight + footerHeight));
++            ys.add(other.bottom + gap + halfHeight);
++        }
++        long bestOverlap = Long.MAX_VALUE;
++        long bestGapOverlap = Long.MAX_VALUE;
++        long bestDistance = Long.MAX_VALUE;
++        // At most two existing windows. Edge-aligned candidates find free space;
++        // when space is insufficient, minimize overlap instead of covering one exactly.
++        for (int candidateX : xs) {
++            final int x = Math.max(minX, Math.min(maxX, candidateX));
++            for (int candidateY : ys) {
++                final int y = Math.max(minY, Math.min(maxY, candidateY));
++                final Rect bounds = new Rect(x - halfWidth, y - halfHeight,
++                        x - halfWidth + width, y - halfHeight + height + footerHeight);
++                long overlap = 0;
++                long gapOverlap = 0;
++                for (Rect other : occupied) {
++                    final int w = Math.max(0, Math.min(bounds.right, other.right)
++                            - Math.max(bounds.left, other.left));
++                    final int h = Math.max(0, Math.min(bounds.bottom, other.bottom)
++                            - Math.max(bounds.top, other.top));
++                    overlap += (long) w * h;
++                    final int gapWidth = Math.max(0,
++                            Math.min(bounds.right + gap, other.right)
++                                    - Math.max(bounds.left - gap, other.left));
++                    final int gapHeight = Math.max(0,
++                            Math.min(bounds.bottom + gap, other.bottom)
++                                    - Math.max(bounds.top - gap, other.top));
++                    gapOverlap += (long) gapWidth * gapHeight;
++                }
++                final long dx = (long) x - preferred.x;
++                final long dy = (long) y - preferred.y;
++                final long distance = dx * dx + dy * dy;
++                if (overlap < bestOverlap || (overlap == bestOverlap
++                        && (gapOverlap < bestGapOverlap || (gapOverlap == bestGapOverlap
++                                && distance < bestDistance)))) {
++                    bestOverlap = overlap;
++                    bestGapOverlap = gapOverlap;
++                    bestDistance = distance;
++                    result.set(x, y);
++                }
++            }
++        }
++        return result;
++    }
++}
+diff --git a/services/core/java/com/android/server/wm/TaskFragment.java b/services/core/java/com/android/server/wm/TaskFragment.java
+index 36491cfcf..451eef6b6 100644
+--- a/services/core/java/com/android/server/wm/TaskFragment.java
++++ b/services/core/java/com/android/server/wm/TaskFragment.java
+@@ -1444,12 +1444,21 @@ class TaskFragment extends WindowContainer<WindowContainer> {
+                 affectsSiblingVisibility &= other.hasFillingContent();
+             }
+ 
+-            // Popup windows should NOT hide tasks below UNLESS it's the same popup mode
++            // Popup task bounds describe the app's logical layout, not its scaled
++            // on-screen surface. Separate live mini root tasks must coexist even
++            // though their logical bounds fill the same display. Descendant tasks
++            // and activities inside one mini still follow normal same-mode occlusion.
+             final int otherWindowingMode = other.getWindowingMode();
+             final int thisWindowingMode = getWindowingMode();
+             if (WindowConfiguration.isPopUpWindowMode(otherWindowingMode)) {
+-                // Only hide tasks of the SAME popup mode
+-                affectsSiblingVisibility = (thisWindowingMode == otherWindowingMode);
++                final Task otherTask = other.asTask();
++                final boolean independentMinis = thisTask != null && otherTask != null
++                        && thisTask.isRootTask() && otherTask.isRootTask()
++                        && WindowConfiguration.isMiniExtWindowMode(thisWindowingMode)
++                        && WindowConfiguration.isMiniExtWindowMode(otherWindowingMode)
++                        && thisTask.isAlwaysOnTop() && otherTask.isAlwaysOnTop();
++                affectsSiblingVisibility = thisWindowingMode == otherWindowingMode
++                        && !independentMinis;
+             }
+ 
+             if (affectsSiblingVisibility) {
+diff --git a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+index a36c82501..273b2c514 100644
+--- a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
++++ b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+@@ -89,16 +89,37 @@ class TaskWindowSurfaceInfo {
+     }
+ 
+     void placeNewMiniWindow(int ordinal) {
+-        if (ordinal <= 0 || mTask.mDisplayContent == null) return;
+-        final Rect display = new Rect();
+-        mTask.mDisplayContent.getBounds(display);
+-        if (display.isEmpty()) return;
+-        // Only a newly registered window is staggered. Focusing an existing window
+-        // must preserve the position and size chosen by its user.
+-        final boolean left = (ordinal & 1) != 0;
+-        final Point center = new Point(display.left + Math.round(display.width()
+-                * (left ? 0.25f : 0.75f)), display.top + Math.round(display.height()
+-                * (left ? 0.42f : 0.58f)));
++        if (mTask.mDisplayContent == null) return;
++        final Rect movement = getMiniWindowMovementBounds(getWindowSurfaceScale());
++        final Rect rendered = getTaskWindowSurfaceBounds();
++        if (movement.isEmpty() || rendered.isEmpty()) return;
++        final java.util.ArrayList<Rect> occupied = new java.util.ArrayList<>();
++        final TopActivityRecorder recorder = TopActivityRecorder.getInstance();
++        final java.util.ArrayList<Task> windows = recorder.getMiniWindowTasks();
++        final Task pinned = recorder.getTopPinnedWindowTask();
++        if (pinned != null) windows.add(pinned);
++        for (Task other : windows) {
++            if (other.getRootTask() == mTask.getRootTask()) continue;
++            final TaskWindowSurfaceInfo info = other.mWindowContainerExt.getTaskWindowSurfaceInfo();
++            final Rect bounds = info.getTaskWindowSurfaceBounds();
++            if (bounds.isEmpty()) continue;
++            // Include the bottom control's touch area, not just the app surface.
++            bounds.bottom += info.getMiniWindowFooterHeight(info.getWindowSurfaceScale());
++            occupied.add(bounds);
++        }
++        if (occupied.isEmpty()) return;
++        // Only a newly opened window is placed. Existing user positions/scales stay intact.
++        final Point preferred = getWindowCenterPosition();
++        if (ordinal > 0) {
++            final boolean left = (ordinal & 1) != 0;
++            preferred.set(movement.left + Math.round(movement.width() * (left ? .25f : .75f)),
++                    movement.top + Math.round(movement.height() * (left ? .42f : .58f)));
++        }
++        final int gap = mService.mContext.getResources().getDimensionPixelSize(
++                com.android.internal.R.dimen.mini_window_bar_margin);
++        final Point center = MiniWindowPlacementPolicy.chooseCenter(movement,
++                rendered.width(), rendered.height(),
++                getMiniWindowFooterHeight(getWindowSurfaceScale()), occupied, preferred, gap);
+         constrainMiniWindowGeometry(getWindowSurfaceScale(), center);
+         invalidateSurfaceGeometry();
+         mService.scheduleAnimationLocked();
+@@ -367,6 +388,30 @@ class TaskWindowSurfaceInfo {
+ 
+     private final Rect mMiniDisplayBounds = new Rect();
+ 
++    private int getMiniWindowFooterHeight(float scale) {
++        final android.content.res.Resources resources = mService.mContext.getResources();
++        final int margin = resources.getDimensionPixelSize(
++                com.android.internal.R.dimen.mini_window_bar_margin);
++        final int barHeight = resources.getDimensionPixelSize(
++                com.android.internal.R.dimen.mini_window_bar_height);
++        // The touch region extends four margins below the painted handle.
++        return (int) Math.ceil((barHeight + margin * 5) * scale);
++    }
++
++    private Rect getMiniWindowMovementBounds(float scale) {
++        final Rect movement = new Rect();
++        if (mTask.mDisplayContent == null) return movement;
++        mTask.mDisplayContent.getBounds(movement);
++        movement.inset(mTask.mDisplayContent.getInsetsStateController().getRawInsetsState()
++                .calculateInsets(movement, null, android.view.WindowInsets.Type.systemBars()
++                        | android.view.WindowInsets.Type.displayCutout(), true));
++        final int margin = mService.mContext.getResources().getDimensionPixelSize(
++                com.android.internal.R.dimen.mini_window_bar_margin);
++        movement.inset(margin, margin);
++        movement.bottom -= getMiniWindowFooterHeight(scale);
++        return movement;
++    }
++
+     // Called under the WM global lock. Keep the app and the bottom handle inside the
+     // usable display, using the orientation-dependent surface factor, not raw task size.
+     void constrainMiniWindowGeometry(float scale, Point center) {
+@@ -375,18 +420,7 @@ class TaskWindowSurfaceInfo {
+         mTask.mDisplayContent.getBounds(display);
+         final Rect bounds = mTask.getBounds();
+         if (display.isEmpty() || bounds.isEmpty()) return;
+-        final Rect movement = new Rect(display);
+-        movement.inset(mTask.mDisplayContent.getInsetsStateController().getRawInsetsState()
+-                .calculateInsets(display, null, android.view.WindowInsets.Type.systemBars()
+-                        | android.view.WindowInsets.Type.displayCutout(), true));
+-        final android.content.res.Resources resources = mService.mContext.getResources();
+-        final int margin = resources.getDimensionPixelSize(
+-                com.android.internal.R.dimen.mini_window_bar_margin);
+-        final int barHeight = resources.getDimensionPixelSize(
+-                com.android.internal.R.dimen.mini_window_bar_height);
+-        movement.inset(margin, margin);
+-        // The touch region extends four margins below the painted handle.
+-        movement.bottom -= (int) Math.ceil((barHeight + margin * 5) * scale);
++        final Rect movement = getMiniWindowMovementBounds(scale);
+         if (movement.isEmpty()) return;
+         final Point position = new Point();
+         final float factor = WindowResizingAlgorithm.getPositionAndScaleFactorForTask(

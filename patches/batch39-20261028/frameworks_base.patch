@@ -1,0 +1,1948 @@
+diff --git a/core/java/android/preference/SeekBarVolumizer.java b/core/java/android/preference/SeekBarVolumizer.java
+index cda3e4e27..c3b670b73 100644
+--- a/core/java/android/preference/SeekBarVolumizer.java
++++ b/core/java/android/preference/SeekBarVolumizer.java
+@@ -114,7 +114,7 @@ public class SeekBarVolumizer implements OnSeekBarChangeListener, Handler.Callba
+     private final NotificationManager mNotificationManager;
+     @UnsupportedAppUsage
+     private final int mStreamType;
+-    private final int mMaxStreamVolume;
++    private int mMaxStreamVolume;
+     private boolean mAffectedByRingerMode;
+     private boolean mNotificationOrRing;
+     private final Receiver mReceiver = new Receiver();
+@@ -309,12 +309,14 @@ public class SeekBarVolumizer implements OnSeekBarChangeListener, Handler.Callba
+     public boolean handleMessage(Message msg) {
+         switch (msg.what) {
+             case MSG_SET_STREAM_VOLUME:
+-                if (mMuted && mLastProgress > 0) {
++                final int volume = rescaleSavedVolume(msg.arg1, msg.arg2,
++                        mAudioManager.getStreamMaxVolume(mStreamType));
++                if (mMuted && volume > 0) {
+                     mAudioManager.adjustStreamVolume(mStreamType, AudioManager.ADJUST_UNMUTE, 0);
+-                } else if (!mMuted && mLastProgress == 0) {
++                } else if (!mMuted && volume == 0) {
+                     mAudioManager.adjustStreamVolume(mStreamType, AudioManager.ADJUST_MUTE, 0);
+                 }
+-                mAudioManager.setStreamVolume(mStreamType, mLastProgress,
++                mAudioManager.setStreamVolume(mStreamType, volume,
+                         AudioManager.FLAG_SHOW_UI_WARNINGS);
+                 break;
+             case MSG_START_SAMPLE:
+@@ -486,7 +488,7 @@ public class SeekBarVolumizer implements OnSeekBarChangeListener, Handler.Callba
+         mHandler.removeMessages(MSG_SET_STREAM_VOLUME);
+         mHandler.removeMessages(MSG_START_SAMPLE);
+         mHandler.removeMessages(MSG_UPDATE_SLIDER_MAYBE_LATER);
+-        mHandler.sendMessageDelayed(mHandler.obtainMessage(MSG_SET_STREAM_VOLUME),
++        mHandler.sendMessageDelayed(mHandler.obtainMessage(MSG_SET_STREAM_VOLUME, progress, mMaxStreamVolume),
+                 isDelay() ? SET_STREAM_VOLUME_DELAY_MS : 0);
+     }
+ 
+@@ -542,17 +544,37 @@ public class SeekBarVolumizer implements OnSeekBarChangeListener, Handler.Callba
+         }
+     }
+ 
++    private int rescaleSavedVolume(int value, int oldMax, int max) {
++        if (value <= 0) return value;
++        final int min = mAudioManager.getStreamMinVolume(mStreamType);
++        if (oldMax <= min || max <= min) return Math.min(value, max);
++        return Math.max(1, min + Math.round(
++                (float) (Math.max(min, Math.min(oldMax, value)) - min)
++                        * (max - min) / (oldMax - min)));
++    }
++
+     public void onSaveInstanceState(VolumeStore volumeStore) {
+         if (mLastProgress >= 0) {
+             volumeStore.volume = mLastProgress;
+             volumeStore.originalVolume = mOriginalStreamVolume;
++            volumeStore.maxVolume = mMaxStreamVolume;
+         }
+     }
+ 
+     public void onRestoreInstanceState(VolumeStore volumeStore) {
+         if (volumeStore.volume != -1) {
+-            mOriginalStreamVolume = volumeStore.originalVolume;
+-            mLastProgress = volumeStore.volume;
++            final boolean custom = mContext.getResources().getBoolean(
++                    com.android.internal.R.bool.config_enableVolumeStepCustomization);
++            if (custom && volumeStore.maxVolume <= 0) {
++                // Old parcels carry no range. The service's current value is authoritative;
++                // replaying a raw old progress could otherwise jump to maximum volume.
++                updateSlider();
++                return;
++            }
++            final int oldMax = volumeStore.maxVolume > 0
++                    ? volumeStore.maxVolume : mMaxStreamVolume;
++            mOriginalStreamVolume = rescaleSavedVolume(volumeStore.originalVolume, oldMax, mMaxStreamVolume);
++            mLastProgress = rescaleSavedVolume(volumeStore.volume, oldMax, mMaxStreamVolume);
+             postSetVolume(mLastProgress);
+         }
+     }
+@@ -564,9 +586,20 @@ public class SeekBarVolumizer implements OnSeekBarChangeListener, Handler.Callba
+         public void handleMessage(Message msg) {
+             if (msg.what == UPDATE_SLIDER) {
+                 if (mSeekBar != null) {
+-                    mLastProgress = msg.arg1;
+-                    mLastAudibleStreamVolume = msg.arg2;
+-                    final boolean muted = ((Boolean)msg.obj).booleanValue();
++                    final int max = mAudioManager.getStreamMaxVolume(mStreamType);
++                    if (max != mMaxStreamVolume && max > 0) {
++                        mOriginalStreamVolume = rescaleSavedVolume(
++                                mOriginalStreamVolume, mMaxStreamVolume, max);
++                        mVolumeBeforeMute = rescaleSavedVolume(
++                                mVolumeBeforeMute, mMaxStreamVolume, max);
++                        mMaxStreamVolume = max;
++                        mSeekBar.setMax(max);
++                    }
++                    // A queued broadcast may predate a range change. Read the service's
++                    // current values instead of applying an old raw progress to new bounds.
++                    mLastProgress = mAudioManager.getStreamVolume(mStreamType);
++                    mLastAudibleStreamVolume = mAudioManager.getLastAudibleStreamVolume(mStreamType);
++                    final boolean muted = mAudioManager.isStreamMute(mStreamType);
+                     if (muted != mMuted) {
+                         mMuted = muted;
+                         if (mCallback != null) {
+@@ -629,8 +662,12 @@ public class SeekBarVolumizer implements OnSeekBarChangeListener, Handler.Callba
+             if (AudioManager.VOLUME_CHANGED_ACTION.equals(action)) {
+                 int streamType = intent.getIntExtra(AudioManager.EXTRA_VOLUME_STREAM_TYPE, -1);
+                 int streamValue = intent.getIntExtra(AudioManager.EXTRA_VOLUME_STREAM_VALUE, -1);
+-                if (mDeviceHasProductStrategies && !isDelay()) {
+-                    updateVolumeSlider(streamType, streamValue);
++                if (mDeviceHasProductStrategies) {
++                    if (isDelay()) {
++                        if (streamType == mStreamType) postUpdateSliderMaybeLater();
++                    } else {
++                        updateVolumeSlider(streamType, streamValue);
++                    }
+                 }
+             } else if (AudioManager.INTERNAL_RINGER_MODE_CHANGED_ACTION.equals(action)) {
+                 if (mNotificationOrRing) {
+diff --git a/core/java/android/preference/VolumePreference.java b/core/java/android/preference/VolumePreference.java
+index 563bc463e..4d3241720 100644
+--- a/core/java/android/preference/VolumePreference.java
++++ b/core/java/android/preference/VolumePreference.java
+@@ -215,6 +215,8 @@ public class VolumePreference extends SeekBarDialogPreference implements
+         public int volume = -1;
+         @UnsupportedAppUsage
+         public int originalVolume = -1;
++        /** @hide Range for in-memory restoration; legacy parcels leave it unknown. */
++        public int maxVolume = -1;
+     }
+ 
+     private static class SavedState extends BaseSavedState {
+diff --git a/core/res/res/layout/resolver_list_with_default.xml b/core/res/res/layout/resolver_list_with_default.xml
+index 7610e732e..adf648a9e 100644
+--- a/core/res/res/layout/resolver_list_with_default.xml
++++ b/core/res/res/layout/resolver_list_with_default.xml
+@@ -159,8 +159,8 @@
+         android:layout_height="wrap_content"
+         android:background="?attr/colorBackground"/>
+ 
++    <!-- Candidate lists may collapse; header and action buttons stay visible. -->
+     <TabHost
+-        android:layout_alwaysShow="true"
+         android:id="@+id/profile_tabhost"
+         android:layout_width="match_parent"
+         android:layout_height="wrap_content"
+diff --git a/core/res/res/values/avium_volume_steps.xml b/core/res/res/values/avium_volume_steps.xml
+new file mode 100644
+index 000000000..2a97f74b6
+--- /dev/null
++++ b/core/res/res/values/avium_volume_steps.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <bool name="config_enableVolumeStepCustomization">false</bool>
++</resources>
+diff --git a/core/res/res/values/symbols.xml b/core/res/res/values/symbols.xml
+index 0b966e0ca..6cf4dbe09 100644
+--- a/core/res/res/values/symbols.xml
++++ b/core/res/res/values/symbols.xml
+@@ -301,6 +301,7 @@
+   <java-symbol type="bool" name="action_bar_embed_tabs" />
+   <java-symbol type="bool" name="action_bar_expanded_action_views_exclusive" />
+   <java-symbol type="integer" name="config_audio_notif_vol_default" />
++  <java-symbol type="bool" name="config_enableVolumeStepCustomization" />
+   <java-symbol type="integer" name="config_audio_notif_vol_steps" />
+   <java-symbol type="integer" name="config_audio_ring_vol_default" />
+   <java-symbol type="integer" name="config_audio_ring_vol_steps" />
+diff --git a/media/java/android/media/AudioSystem.java b/media/java/android/media/AudioSystem.java
+index 9c24fc269..dca375cfa 100644
+--- a/media/java/android/media/AudioSystem.java
++++ b/media/java/android/media/AudioSystem.java
+@@ -2649,6 +2649,23 @@ public class AudioSystem
+         return existingValue;
+     }
+ 
++    // Range metadata travels with defaults when SettingsProvider creates a new user.
++    // Access only through the pair helpers; never hold this lock across provider calls.
++    private static final int[] sDefaultStreamVolumeMax = {
++            5, 7, 7, 15, 7, 7, 15, 7, 15, 15, 15, 15};
++
++    /** @hide */
++    public static synchronized int[] getDefaultStreamVolumeWithRange(int streamType) {
++        return new int[] {DEFAULT_STREAM_VOLUME[streamType], sDefaultStreamVolumeMax[streamType]};
++    }
++
++    /** @hide */
++    public static synchronized void setDefaultStreamVolumeWithRange(
++            int streamType, int index, int max) {
++        DEFAULT_STREAM_VOLUME[streamType] = index;
++        sDefaultStreamVolumeMax[streamType] = max;
++    }
++
+     /** @hide */
+     public static int getDefaultStreamVolume(int streamType) {
+         return DEFAULT_STREAM_VOLUME[streamType];
+diff --git a/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java b/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
+index a3eab5da1..1401fecca 100644
+--- a/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
++++ b/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
+@@ -2020,22 +2020,20 @@ class DatabaseHelper extends SQLiteOpenHelper {
+             stmt = db.compileStatement("INSERT OR IGNORE INTO system(name,value)"
+                     + " VALUES(?,?);");
+ 
+-            loadSetting(stmt, Settings.System.VOLUME_MUSIC,
+-                    AudioSystem.getDefaultStreamVolume(AudioManager.STREAM_MUSIC));
+-            loadSetting(stmt, Settings.System.VOLUME_RING,
+-                    AudioSystem.getDefaultStreamVolume(AudioManager.STREAM_RING));
++            loadVolumeSetting(db, stmt, Settings.System.VOLUME_MUSIC,
++                    AudioManager.STREAM_MUSIC);
++            loadVolumeSetting(db, stmt, Settings.System.VOLUME_RING,
++                    AudioManager.STREAM_RING);
+             loadSetting(stmt, Settings.System.VOLUME_SYSTEM,
+                     AudioSystem.getDefaultStreamVolume(AudioManager.STREAM_SYSTEM));
+             loadSetting(
+                     stmt,
+                     Settings.System.VOLUME_VOICE,
+                     AudioSystem.getDefaultStreamVolume(AudioManager.STREAM_VOICE_CALL));
+-            loadSetting(stmt, Settings.System.VOLUME_ALARM,
+-                    AudioSystem.getDefaultStreamVolume(AudioManager.STREAM_ALARM));
+-            loadSetting(
+-                    stmt,
+-                    Settings.System.VOLUME_NOTIFICATION,
+-                    AudioSystem.getDefaultStreamVolume(AudioManager.STREAM_NOTIFICATION));
++            loadVolumeSetting(db, stmt, Settings.System.VOLUME_ALARM,
++                    AudioManager.STREAM_ALARM);
++            loadVolumeSetting(db, stmt, Settings.System.VOLUME_NOTIFICATION,
++                    AudioManager.STREAM_NOTIFICATION);
+             loadSetting(
+                     stmt,
+                     Settings.System.VOLUME_BLUETOOTH_SCO,
+@@ -2063,6 +2061,23 @@ class DatabaseHelper extends SQLiteOpenHelper {
+         }
+     }
+ 
++    private void loadVolumeSetting(SQLiteDatabase db, SQLiteStatement stmt,
++            String name, int stream) {
++        if (!mContext.getResources().getBoolean(
++                com.android.internal.R.bool.config_enableVolumeStepCustomization)) {
++            loadSetting(stmt, name, AudioSystem.getDefaultStreamVolume(stream));
++            return;
++        }
++        // Never attach a new-range marker to an existing legacy volume during SQL upgrades.
++        try (android.database.Cursor cursor = db.rawQuery(
++                "SELECT 1 FROM system WHERE name=?", new String[] {name})) {
++            if (cursor.moveToFirst()) return;
++        }
++        final int[] pair = AudioSystem.getDefaultStreamVolumeWithRange(stream);
++        loadSetting(stmt, name, pair[0]);
++        loadSetting(stmt, name + "_avium_max", pair[1]);
++    }
++
+     private void loadVibrateSetting(SQLiteDatabase db, boolean deleteOld) {
+         if (deleteOld) {
+             db.execSQL("DELETE FROM system WHERE name='" + Settings.System.VIBRATE_ON + "'");
+diff --git a/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java b/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
+index 1231f5632..9035123c8 100644
+--- a/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
++++ b/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
+@@ -447,6 +447,88 @@ public class SettingsProvider extends ContentProvider {
+         final @CanBeCURRENT @UserIdInt int requestingUserId = getRequestingUserId(args);
+         final int callingDeviceId = getDeviceId();
+         switch (method) {
++            case "avium_put_volume" -> {
++                // AudioService is the sole writer of index/range pairs. Ordinary app writes
++                // retain the existing Settings permission checks and cannot enter this path.
++                if (Binder.getCallingUid() != android.os.Process.SYSTEM_UID) {
++                    throw new SecurityException("Audio volume range requires system UID");
++                }
++                boolean allowed = false;
++                for (String base : new String[] {Settings.System.VOLUME_MUSIC,
++                        Settings.System.VOLUME_RING, Settings.System.VOLUME_NOTIFICATION,
++                        Settings.System.VOLUME_ALARM, Settings.System.VOLUME_ACCESSIBILITY,
++                        Settings.System.VOLUME_ASSISTANT}) {
++                    allowed |= base.equals(name) || (name != null && name.startsWith(base + "_"));
++                }
++                final int index = args == null ? -1 : args.getInt("index", -1);
++                final int max = args == null ? -1 : args.getInt("max", -1);
++                if (!allowed || max <= 0 || max > 1000 || index < 0 || index > max) {
++                    throw new IllegalArgumentException("Invalid audio volume pair");
++                }
++                final int pairUserId = resolveCallingUserIdEnforcingPermissions(requestingUserId);
++                final String rangeName = name + "_avium_max";
++                final String indexValue = Integer.toString(index);
++                final String rangeValue = Integer.toString(max);
++                final int callerUid = Binder.getCallingUid();
++                final String callingPackage = getCallingPackage();
++                // Never enter UserManager (including profile ownership lookup) under mLock.
++                for (String key : new String[] {name, rangeName}) {
++                    final String value = key.equals(name) ? indexValue : rangeValue;
++                    if (isSettingRestrictedForUser(key, pairUserId, value, callerUid)) {
++                        throw new SecurityException("Volume setting restricted for user");
++                    }
++                    enforceRestrictedSystemSettingsMutationForCallingPackage(
++                            MUTATION_OPERATION_INSERT, key, pairUserId);
++                    if (resolveOwningUserIdForSystemSettingLocked(pairUserId, key) != pairUserId) {
++                        throw new SecurityException("Volume setting belongs to another user");
++                    }
++                    validateSystemSettingValue(key, value);
++                }
++                synchronized (mLock) {
++                    final Setting oldIndex = mSettingsRegistry.getSettingLocked(
++                            SETTINGS_TYPE_SYSTEM, pairUserId, Context.DEVICE_ID_DEFAULT, name);
++                    final Setting oldRange = mSettingsRegistry.getSettingLocked(
++                            SETTINGS_TYPE_SYSTEM, pairUserId, Context.DEVICE_ID_DEFAULT, rangeName);
++                    // Snapshot values: Setting objects may be mutated in place.
++                    final String oldIndexValue = oldIndex == null || oldIndex.isNull()
++                            ? null : oldIndex.getValue();
++                    final String oldRangeValue = oldRange == null || oldRange.isNull()
++                            ? null : oldRange.getValue();
++                    try {
++                        mSettingsRegistry.insertSettingLocked(SETTINGS_TYPE_SYSTEM, pairUserId,
++                                Context.DEVICE_ID_DEFAULT, rangeName, rangeValue, null, false,
++                                callingPackage, false, null, false);
++                        mSettingsRegistry.insertSettingLocked(SETTINGS_TYPE_SYSTEM, pairUserId,
++                                Context.DEVICE_ID_DEFAULT, name, indexValue, null, false,
++                                callingPackage, false, null, false);
++                        final Setting savedIndex = mSettingsRegistry.getSettingLocked(
++                                SETTINGS_TYPE_SYSTEM, pairUserId, Context.DEVICE_ID_DEFAULT, name);
++                        final Setting savedRange = mSettingsRegistry.getSettingLocked(
++                                SETTINGS_TYPE_SYSTEM, pairUserId, Context.DEVICE_ID_DEFAULT, rangeName);
++                        if (savedIndex == null || savedRange == null
++                                || !indexValue.equals(savedIndex.getValue())
++                                || !rangeValue.equals(savedRange.getValue())) {
++                            throw new IllegalStateException("Volume pair was not persisted");
++                        }
++                    } catch (RuntimeException e) {
++                        for (String key : new String[] {rangeName, name}) {
++                            final String value = key.equals(name) ? oldIndexValue : oldRangeValue;
++                            if (value == null) {
++                                mSettingsRegistry.deleteSettingLocked(SETTINGS_TYPE_SYSTEM,
++                                        pairUserId, Context.DEVICE_ID_DEFAULT, key, false, null);
++                            } else {
++                                mSettingsRegistry.insertSettingLocked(SETTINGS_TYPE_SYSTEM, pairUserId,
++                                        Context.DEVICE_ID_DEFAULT, key, value, null, false,
++                                        callingPackage, false, null, false);
++                            }
++                        }
++                        throw e;
++                    }
++                    final Bundle result = new Bundle();
++                    result.putBoolean("ok", true);
++                    return result;
++                }
++            }
+             case Settings.CALL_METHOD_GET_CONFIG -> {
+                 Setting setting = getConfigSetting(name);
+                 // Config settings are applicable only for the default device, hence pass
+diff --git a/packages/SystemUI/src/com/android/systemui/volume/VolumeDialogControllerImpl.java b/packages/SystemUI/src/com/android/systemui/volume/VolumeDialogControllerImpl.java
+index 391445799..43135e75f 100644
+--- a/packages/SystemUI/src/com/android/systemui/volume/VolumeDialogControllerImpl.java
++++ b/packages/SystemUI/src/com/android/systemui/volume/VolumeDialogControllerImpl.java
+@@ -653,7 +653,12 @@ public class VolumeDialogControllerImpl implements VolumeDialogController, Dumpa
+ 
+     private boolean updateStreamLevelW(int stream, int level) {
+         final StreamState ss = streamStateW(stream);
+-        if (ss.level == level) return false;
++        final int min = getAudioManagerStreamMinVolume(stream);
++        final int max = Math.max(1, getAudioManagerStreamMaxVolume(stream));
++        final boolean rangeChanged = ss.levelMin != min || ss.levelMax != max;
++        ss.levelMin = min;
++        ss.levelMax = max;
++        if (ss.level == level && !rangeChanged) return false;
+         ss.level = level;
+         if (isLogWorthy(stream)) {
+             Events.writeEvent(Events.EVENT_LEVEL_CHANGED, stream, level);
+diff --git a/services/core/java/com/android/server/audio/AudioService.java b/services/core/java/com/android/server/audio/AudioService.java
+index 358f17028..acf3fbd3f 100644
+--- a/services/core/java/com/android/server/audio/AudioService.java
++++ b/services/core/java/com/android/server/audio/AudioService.java
+@@ -646,6 +646,209 @@ public class AudioService extends IAudioService.Stub
+ 
+     private SettingsObserver mSettingsObserver;
+ 
++    // These preferences describe UI ranges; protocol-specific call/SCO ranges stay native.
++    private static final int[] CUSTOM_VOLUME_STREAMS = {
++            AudioSystem.STREAM_MUSIC, AudioSystem.STREAM_RING,
++            AudioSystem.STREAM_NOTIFICATION, AudioSystem.STREAM_ALARM};
++    private int[] mLegacyVolumeMax;
++    private int[] mLegacyVolumeDefault;
++    private boolean mCustomVolumeSteps;
++    private boolean[] mVolumeStepManagedStreams;
++    private volatile boolean mChangingVolumeSteps;
++
++    private static boolean isCustomVolumeStream(int stream) {
++        for (int candidate : CUSTOM_VOLUME_STREAMS) if (stream == candidate) return true;
++        return false;
++    }
++
++    private boolean usesCustomVolumeSteps(int stream) {
++        return mCustomVolumeSteps && isCustomVolumeStream(
++                sStreamVolumeAlias.get(stream, stream));
++    }
++
++    private boolean needsVolumeRangeMetadata(int stream) {
++        return mCustomVolumeSteps && (usesCustomVolumeSteps(stream)
++                || stream == AudioSystem.STREAM_ACCESSIBILITY
++                || stream == AudioSystem.STREAM_ASSISTANT);
++    }
++
++    private void initializeVolumeSteps() {
++        mLegacyVolumeMax = MAX_STREAM_VOLUME.clone();
++        mVolumeStepManagedStreams = new boolean[MAX_STREAM_VOLUME.length];
++        mLegacyVolumeDefault = AudioSystem.DEFAULT_STREAM_VOLUME.clone();
++        mCustomVolumeSteps = mContext.getResources().getBoolean(
++                com.android.internal.R.bool.config_enableVolumeStepCustomization)
++                && !mUseVolumeGroupAliases && !mIsSingleVolume && !mUseFixedVolume;
++        if (!mCustomVolumeSteps) return;
++        configureVolumeStepArrays();
++    }
++
++    private void configureVolumeStepArrays() {
++        final int global = mSettings.getGlobalInt(mContentResolver,
++                VolumeStepPolicy.GLOBAL_KEY, VolumeStepPolicy.DEFAULT_STEPS);
++        for (int stream = 0; stream < MAX_STREAM_VOLUME.length; stream++) {
++            final boolean managed = usesCustomVolumeSteps(stream);
++            mVolumeStepManagedStreams[stream] = managed;
++            final int alias = sStreamVolumeAlias.get(stream, stream);
++            final int requested = mSettings.getGlobalInt(mContentResolver,
++                    VolumeStepPolicy.GLOBAL_KEY + "_" + alias, 0);
++            final int max = managed ? VolumeStepPolicy.resolveSteps(global, requested)
++                    : mLegacyVolumeMax[stream];
++            MAX_STREAM_VOLUME[stream] = max;
++            final int defaultIndex = VolumeStepPolicy.rescale(mLegacyVolumeDefault[stream],
++                    MIN_STREAM_VOLUME[stream], mLegacyVolumeMax[stream],
++                    MIN_STREAM_VOLUME[stream], max, false);
++            AudioSystem.setDefaultStreamVolumeWithRange(stream, defaultIndex, max);
++        }
++    }
++
++    // AudioHandler serializes reconfiguration with queued volume persistence/native updates.
++    private void updateVolumeSteps() {
++        updateVolumeSteps(false, TAG);
++    }
++
++    private void updateVolumeSteps(boolean refreshAliases, String caller) {
++        if (!mCustomVolumeSteps || !mStreamStatesCreated.get()) return;
++        final int oldMusicMax = MAX_STREAM_VOLUME[AudioSystem.STREAM_MUSIC];
++        final ArrayList<VolumeStreamState> changed = new ArrayList<>();
++        final boolean[] previousManaged = mVolumeStepManagedStreams.clone();
++        mChangingVolumeSteps = true;
++        try {
++            final PlaybackActivityMonitor.VolumeRangeChange alarmChange =
++                    mPlaybackMonitor.beginVolumeRangeChange(
++                            MIN_STREAM_VOLUME[AudioSystem.STREAM_ALARM], () -> {
++                            synchronized (mSettingsLock) {
++                                synchronized (mVolumeStateLock) {
++                                    configureVolumeStepArrays();
++                                    final ArraySet<VolumeGroupState> groups = new ArraySet<>();
++                                    for (int i = 0; i < mStreamStates.size(); i++) {
++                                        final VolumeStreamState state = mStreamStates.valueAt(i);
++                                        final boolean refreshAlias = refreshAliases
++                                                && (state.mStreamType == AudioSystem.STREAM_DTMF
++                                                || state.mStreamType == AudioSystem.STREAM_ACCESSIBILITY);
++                                        if (!usesCustomVolumeSteps(state.mStreamType)
++                                                && !previousManaged[state.mStreamType]
++                                                && !refreshAlias) continue;
++                                        final int nextMax = MAX_STREAM_VOLUME[state.mStreamType] * 10;
++                                        if (nextMax == state.mIndexMax && !refreshAlias) continue;
++                                        final int previousMax = state.mIndexMax;
++                                        state.mIndexMinNoPerm = VolumeStepPolicy.rescale(state.mIndexMinNoPerm,
++                                                state.mIndexMin, previousMax, state.mIndexMin, nextMax, false);
++                                        state.mIndexMax = nextMax;
++                                        for (int j = 0; j < state.mIndexMap.size(); j++) {
++                                            final int previous = state.mIndexMap.valueAt(j);
++                                            int next = VolumeStepPolicy.rescale(previous, state.mIndexMin,
++                                                    previousMax, state.mIndexMin, nextMax, false);
++                                            // Internal indices use tenths; a non-zero UI step must not become mute.
++                                            if (previous >= 5 && state.mIndexMin == 0) next = Math.max(10, next);
++                                            state.mIndexMap.setValueAt(j, next);
++                                        }
++                                        final VolumeGroupState group = state.mVolumeGroupState;
++                                        if (group != null && groups.add(group)) {
++                                            final int groupMax = group.mIndexMax;
++                                            group.mIndexMax = nextMax / 10;
++                                            for (int j = 0; j < group.mIndexMap.size(); j++) {
++                                                group.mIndexMap.setValueAt(j, VolumeStepPolicy.rescale(
++                                                        group.mIndexMap.valueAt(j), group.mIndexMin, groupMax,
++                                                        group.mIndexMin, group.mIndexMax, false));
++                                            }
++                                        }
++                                        state.updateIndexFactors();
++                                        changed.add(state);
++                                    }
++                                    // All source ranges must be final before copying aliases.
++                                    // Independent a11y settings must never inherit media devices.
++                                    for (VolumeStreamState state : changed) {
++                                        final int alias = sStreamVolumeAlias.get(
++                                                state.mStreamType, state.mStreamType);
++                                        if (state.mStreamType == AudioSystem.STREAM_ACCESSIBILITY) {
++                                            state.setSettingName(System.VOLUME_SETTINGS_INT[alias]);
++                                        }
++                                        if (alias != state.mStreamType) {
++                                            state.setAllIndexes(getVssForStreamOrDefault(alias), caller);
++                                        } else if (refreshAliases
++                                                && state.mStreamType == AudioSystem.STREAM_ACCESSIBILITY) {
++                                            state.mIndexMap.clear();
++                                            state.readSettings();
++                                        }
++                                    }
++                                }
++                            }
++                    });
++            for (VolumeStreamState state : changed) {
++                if (state.mStreamType == AudioSystem.STREAM_ALARM) {
++                    // The minimum without MODIFY_AUDIO_SETTINGS is a dB threshold. Compute
++                    // it from the new curve; rescaling an old integer can round below it.
++                    initMinStreamVolumeWithoutModifyAudioSettings();
++                    break;
++                }
++            }
++            // Never acquire SoundDose's lock while holding the player/settings/stream locks.
++            if (oldMusicMax != MAX_STREAM_VOLUME[AudioSystem.STREAM_MUSIC]) {
++                mSoundDoseHelper.onVolumeStepsChanged();
++            }
++            mSoundDoseHelper.enforceSafeMediaVolumeIfActive("volume step change");
++            mPlaybackMonitor.finishVolumeRangeChange(alarmChange, () -> {
++                for (VolumeStreamState state : changed) state.applyAllVolumes();
++            });
++            AudioManager.clearVolumeCache(AudioManager.VOLUME_CACHING_API);
++            AudioManager.clearVolumeCache(AudioManager.VOLUME_MIN_CACHING_API);
++            AudioManager.clearVolumeCache(AudioManager.VOLUME_MAX_CACHING_API);
++            for (VolumeStreamState state : changed) {
++                final int stream = state.mStreamType;
++                final int level = (state.getIndex(getDeviceForStream(stream)) + 5) / 10;
++                final Intent intent = new Intent(AudioManager.VOLUME_CHANGED_ACTION)
++                        .putExtra(AudioManager.EXTRA_VOLUME_STREAM_TYPE, stream)
++                        .putExtra(AudioManager.EXTRA_VOLUME_STREAM_TYPE_ALIAS,
++                                sStreamVolumeAlias.get(stream, stream))
++                        .putExtra(AudioManager.EXTRA_VOLUME_STREAM_VALUE, level)
++                        .putExtra(AudioManager.EXTRA_PREV_VOLUME_STREAM_VALUE, level);
++                sendBroadcastToAll(intent, state.mVolumeChangedOptions);
++                mVolumeController.postVolumeChanged(stream, 0);
++                if (needsVolumeRangeMetadata(stream)
++                        && sStreamVolumeAlias.get(stream, stream) == stream) {
++                    synchronized (mVolumeStateLock) {
++                        for (int j = 0; j < state.mIndexMap.size(); j++) {
++                            persistCustomVolume(state.getSettingNameForDevice(
++                                    state.mIndexMap.keyAt(j)),
++                                    (state.mIndexMap.valueAt(j) + 5) / 10,
++                                    state.mIndexMax / 10, state.getVolumePersistenceUserId());
++                        }
++                    }
++                }
++            }
++        } finally {
++            mChangingVolumeSteps = false;
++        }
++    }
++
++    private int readVolumeIndexWithRange(String name, int defaultIndex, int stream,
++            int min, int max, int user) {
++        final int index = mSettings.getSystemIntForUser(mContentResolver, name, -1, user);
++        if (index == -1) return defaultIndex;
++        final int alias = sStreamVolumeAlias.get(stream, stream);
++        final int legacyMax = mLegacyVolumeMax[alias];
++        final int oldMax = VolumeStepPolicy.persistedMax(mSettings.getSystemIntForUser(
++                mContentResolver, name + VolumeStepPolicy.RANGE_SUFFIX, legacyMax, user), legacyMax);
++        return VolumeStepPolicy.rescale(index, min, oldMax, min, max, false);
++    }
++
++    private void persistCustomVolume(String name, int index, int max, int user) {
++        if (!mSettings.putSystemVolumeForUser(mContentResolver, name, index, max, user)) {
++            Slog.w(TAG, "Could not persist volume index/range together");
++        }
++    }
++
++    int rescaleLegacySafeMediaIndex(int index) {
++        if (!mCustomVolumeSteps) return index;
++        // Native/UI consumers round internal tenths to whole steps. Round the
++        // safety ceiling down in that same unit so enforcement cannot round it up.
++        return VolumeStepPolicy.rescale(index / 10, 0,
++                mLegacyVolumeMax[AudioSystem.STREAM_MUSIC], 0,
++                MAX_STREAM_VOLUME[AudioSystem.STREAM_MUSIC], true) * 10;
++    }
++
++
+     private AtomicInteger mMode = new AtomicInteger(AudioSystem.MODE_NORMAL);
+ 
+     // protects mRingerMode
+@@ -1436,6 +1639,8 @@ public class AudioService extends IAudioService.Stub
+         mSystemServer = systemServer;
+         mAudioVolumeGroupHelper = audioVolumeGroupHelper;
+         mSettings = settings;
++        mSettings.getGlobalInt(mContentResolver, VolumeStepPolicy.GLOBAL_KEY,
++                VolumeStepPolicy.DEFAULT_STEPS);
+ 
+         mAudioPolicy = audioPolicy;
+         mAudioPolicy.registerOnStartTask(() -> {
+@@ -1675,6 +1880,7 @@ public class AudioService extends IAudioService.Stub
+         // must be called before readPersistedSettings() which needs a valid sStreamVolumeAlias[]
+         // array initialized by updateStreamVolumeAlias()
+         updateStreamVolumeAlias(false /*updateVolumes*/, TAG);
++        initializeVolumeSteps();
+         readPersistedSettings();
+         readUserRestrictions();
+ 
+@@ -1777,7 +1983,8 @@ public class AudioService extends IAudioService.Stub
+         // persistent data
+         initVolumeGroupStates();
+ 
+-        mSoundDoseHelper.initSafeMediaVolumeIndex();
++        if (mCustomVolumeSteps) mSoundDoseHelper.onVolumeStepsChanged();
++        else mSoundDoseHelper.initSafeMediaVolumeIndex();
+         // Link VGS on VSS
+         initVolumeStreamStates();
+ 
+@@ -2906,6 +3113,13 @@ public class AudioService extends IAudioService.Stub
+     }
+ 
+     private void updateStreamVolumeAlias(boolean updateVolumes, String caller) {
++        // Publish aliases and their ranges together on AudioHandler, before any
++        // readSettings/setAllIndexes or queued native volume application.
++        if (updateVolumes && mCustomVolumeSteps && mStreamStatesCreated.get()
++                && Looper.myLooper() != mAudioHandler.getLooper()) {
++            mAudioHandler.post(() -> updateStreamVolumeAlias(true, caller));
++            return;
++        }
+         int dtmfStreamAlias;
+         final int a11yStreamAlias = sIndependentA11yVolume ?
+                 AudioSystem.STREAM_ACCESSIBILITY : AudioSystem.STREAM_MUSIC;
+@@ -2958,6 +3172,12 @@ public class AudioService extends IAudioService.Stub
+         // mStreanStates.get(STREAM_BLUETOOTH_SCO) == null
+         sStreamVolumeAlias.delete(AudioSystem.STREAM_BLUETOOTH_SCO);
+ 
++        if (updateVolumes && mCustomVolumeSteps && mStreamStatesCreated.get()) {
++            updateVolumeSteps(true, caller);
++            setRingerModeInt(getRingerModeInternal(), false);
++            dispatchStreamAliasingUpdate();
++            return;
++        }
+         if (updateVolumes && mStreamStates != null) {
+             updateDefaultVolumes();
+ 
+@@ -4146,6 +4366,7 @@ public class AudioService extends IAudioService.Stub
+     protected void adjustStreamVolume(int streamType, int direction, int flags,
+             AudioDeviceAttributes ada, String callingPackage, String caller, int uid, int pid,
+             String attributionTag, boolean hasModifyAudioSettings, int keyEventMode) {
++        if (mChangingVolumeSteps && usesCustomVolumeSteps(streamType)) return;
+         if (mUseFixedVolume) {
+             return;
+         }
+@@ -4738,6 +4959,11 @@ public class AudioService extends IAudioService.Stub
+         }
+         VolumeGroupState vgs = sVolumeGroupStates.get(groupId);
+ 
++        if (mChangingVolumeSteps) {
++            for (int stream : vgs.getLegacyStreamTypes()) {
++                if (usesCustomVolumeSteps(stream)) return;
++            }
++        }
+         sVolumeLogger.enqueue(new VolumeEvent(VolumeEvent.VOL_SET_GROUP_VOL, vgs.name(),
+                 index, flags, callingPackage + ", user " + getCurrentUserId()));
+ 
+@@ -5077,6 +5303,11 @@ public class AudioService extends IAudioService.Stub
+             return;
+         }
+         VolumeGroupState vgs = sVolumeGroupStates.get(groupId);
++        if (mChangingVolumeSteps) {
++            for (int stream : vgs.getLegacyStreamTypes()) {
++                if (usesCustomVolumeSteps(stream)) return;
++            }
++        }
+         // For compatibility reason, use stream API if group linked to a valid stream
+         boolean fallbackOnStream = false;
+         for (int stream : vgs.getLegacyStreamTypes()) {
+@@ -5633,6 +5864,7 @@ public class AudioService extends IAudioService.Stub
+             String callingPackage, String caller, String attributionTag, int uid,
+             boolean hasModifyAudioSettings,
+             boolean canChangeMuteAndUpdateController) {
++        if (mChangingVolumeSteps && usesCustomVolumeSteps(streamType)) return;
+ 
+         if (DEBUG_VOL) {
+             Log.d(TAG, "setStreamVolume(stream=" + streamType+", index=" + index
+@@ -9821,9 +10053,15 @@ public class AudioService extends IAudioService.Stub
+                             ? AudioSystem.DEFAULT_STREAM_VOLUME[mPublicStreamType] : -1;
+                     int index;
+                     String name = getSettingNameForDevice(device);
+-                    index = mSettings.getSystemIntForUser(
+-                            mContentResolver, name, defaultIndex,
+-                            getVolumePersistenceUserId());
++                    // Groups read the same saved stream rows during boot and user switch.
++                    // Apply the same migration as VSS before applyAllVolumes can sync back.
++                    if (mHasValidStreamType && needsVolumeRangeMetadata(mPublicStreamType)) {
++                        index = readVolumeIndexWithRange(name, defaultIndex, mPublicStreamType,
++                                mIndexMin, mIndexMax, getVolumePersistenceUserId());
++                    } else {
++                        index = mSettings.getSystemIntForUser(mContentResolver, name, defaultIndex,
++                                getVolumePersistenceUserId());
++                    }
+                     if (index == -1) {
+                         continue;
+                     }
+@@ -10236,8 +10474,14 @@ public class AudioService extends IAudioService.Stub
+                         index = defaultIndex;
+                     } else {
+                         String name = getSettingNameForDevice(device);
+-                        index = mSettings.getSystemIntForUser(
+-                                mContentResolver, name, defaultIndex, getVolumePersistenceUserId());
++                        if (needsVolumeRangeMetadata(mStreamType)) {
++                            index = readVolumeIndexWithRange(name, defaultIndex, mStreamType,
++                                    MIN_STREAM_VOLUME[mStreamType], mIndexMax / 10,
++                                    getVolumePersistenceUserId());
++                        } else {
++                            index = mSettings.getSystemIntForUser(mContentResolver, name,
++                                    defaultIndex, getVolumePersistenceUserId());
++                        }
+                     }
+                     if (index == -1) {
+                         continue;
+@@ -11013,10 +11257,18 @@ public class AudioService extends IAudioService.Stub
+                 return;
+             }
+             if (streamState.hasValidSettingsName()) {
+-                mSettings.putSystemIntForUser(mContentResolver,
+-                        streamState.getSettingNameForDevice(device),
+-                        (streamState.getIndex(device) + 5) / 10,
+-                        streamState.getVolumePersistenceUserId());
++                if (needsVolumeRangeMetadata(streamState.mStreamType)) {
++                    synchronized (mVolumeStateLock) {
++                        persistCustomVolume(streamState.getSettingNameForDevice(device),
++                                (streamState.getIndex(device) + 5) / 10,
++                                streamState.mIndexMax / 10, streamState.getVolumePersistenceUserId());
++                    }
++                } else {
++                    mSettings.putSystemIntForUser(mContentResolver,
++                            streamState.getSettingNameForDevice(device),
++                            (streamState.getIndex(device) + 5) / 10,
++                            streamState.getVolumePersistenceUserId());
++                }
+             }
+         }
+ 
+@@ -11339,6 +11591,14 @@ public class AudioService extends IAudioService.Stub
+ 
+         SettingsObserver() {
+             super(new Handler());
++            if (mCustomVolumeSteps) {
++                mContentResolver.registerContentObserver(Settings.Global.getUriFor(
++                        VolumeStepPolicy.GLOBAL_KEY), false, this);
++                for (int stream : CUSTOM_VOLUME_STREAMS) {
++                    mContentResolver.registerContentObserver(Settings.Global.getUriFor(
++                            VolumeStepPolicy.GLOBAL_KEY + "_" + stream), false, this);
++                }
++            }
+             mContentResolver.registerContentObserver(Settings.Global.getUriFor(
+                     Settings.Global.ZEN_MODE), false, this);
+             mContentResolver.registerContentObserver(Settings.Global.getUriFor(
+@@ -11371,6 +11631,7 @@ public class AudioService extends IAudioService.Stub
+         @Override
+         public void onChange(boolean selfChange) {
+             super.onChange(selfChange);
++            if (mCustomVolumeSteps) mAudioHandler.post(AudioService.this::updateVolumeSteps);
+             // FIXME This synchronized is not necessary if mSettingsLock only protects mRingerMode.
+             //       However there appear to be some missing locks around sRingerAndZenModeMutedStreams
+             //       and mRingerModeAffectedStreams, so will leave this synchronized for now.
+diff --git a/services/core/java/com/android/server/audio/PlaybackActivityMonitor.java b/services/core/java/com/android/server/audio/PlaybackActivityMonitor.java
+index 64b933a89..f2a11a413 100644
+--- a/services/core/java/com/android/server/audio/PlaybackActivityMonitor.java
++++ b/services/core/java/com/android/server/audio/PlaybackActivityMonitor.java
+@@ -160,11 +160,52 @@ public final class PlaybackActivityMonitor
+     private int mSavedAlarmVolume = -1;
+     private boolean mSavedAlarmMuted = false;
+     private final Function<Integer, Boolean> mIsStreamMutedCb;
+-    private final int mMaxAlarmVolume;
++    private int mMaxAlarmVolume;
++    private long mAlarmGeneration;
+     private int mPrivilegedAlarmActiveCount = 0;
+     private final Consumer<AudioDeviceAttributes> mMuteAwaitConnectionTimeoutCb;
+     private final FadeOutManager mFadeOutManager = new FadeOutManager();
+ 
++    static final class VolumeRangeChange {
++        final long generation;
++        final boolean alarmForced;
++        VolumeRangeChange(long generation, boolean alarmForced) {
++            this.generation = generation;
++            this.alarmForced = alarmForced;
++        }
++    }
++
++    VolumeRangeChange beginVolumeRangeChange(int alarmMin, Runnable updateRanges) {
++        synchronized (mPlayerLock) {
++            final boolean forced = mPrivilegedAlarmActiveCount > 0
++                    && AudioSystem.getStreamVolumeIndex(AudioSystem.STREAM_ALARM,
++                            AudioSystem.DEVICE_OUT_SPEAKER) == mMaxAlarmVolume;
++            final VolumeRangeChange change = new VolumeRangeChange(mAlarmGeneration, forced);
++            final int oldMax = mMaxAlarmVolume;
++            updateRanges.run();
++            final int next = AudioService.MAX_STREAM_VOLUME[AudioSystem.STREAM_ALARM];
++            if (mSavedAlarmVolume >= 0 && oldMax != next) {
++                mSavedAlarmVolume = VolumeStepPolicy.rescale(mSavedAlarmVolume,
++                        alarmMin, oldMax, alarmMin, next, false);
++            }
++            mMaxAlarmVolume = next;
++            return change;
++        }
++    }
++
++    void finishVolumeRangeChange(VolumeRangeChange change, Runnable applyVolumes) {
++        synchronized (mPlayerLock) {
++            applyVolumes.run();
++            // Preserve an existing forced alarm, and a new alarm started between phases.
++            // An alarm which the user had already reduced must not be forced loud again.
++            if (mPrivilegedAlarmActiveCount > 0
++                    && (change.alarmForced || change.generation != mAlarmGeneration)) {
++                AudioSystem.setStreamVolumeIndexAS(AudioSystem.STREAM_ALARM,
++                        mMaxAlarmVolume, false, AudioSystem.DEVICE_OUT_SPEAKER);
++            }
++        }
++    }
++
+     PlaybackActivityMonitor(Context context, int maxAlarmVolume,
+             Consumer<AudioDeviceAttributes> muteTimeoutCallback,
+             Function<Integer, Boolean> isStreamMutedCb) {
+@@ -332,6 +373,7 @@ public final class PlaybackActivityMonitor
+                 if (event == AudioPlaybackConfiguration.PLAYER_STATE_STARTED &&
+                         apc.getPlayerState() != AudioPlaybackConfiguration.PLAYER_STATE_STARTED) {
+                     if (mPrivilegedAlarmActiveCount++ == 0) {
++                        mAlarmGeneration++;
+                         mSavedAlarmVolume = AudioSystem.getStreamVolumeIndex(
+                                 AudioSystem.STREAM_ALARM, AudioSystem.DEVICE_OUT_SPEAKER);
+                         mSavedAlarmMuted = mIsStreamMutedCb.apply(AudioSystem.STREAM_ALARM);
+diff --git a/services/core/java/com/android/server/audio/SettingsAdapter.java b/services/core/java/com/android/server/audio/SettingsAdapter.java
+index dbc4d6d1c..8e89b742b 100644
+--- a/services/core/java/com/android/server/audio/SettingsAdapter.java
++++ b/services/core/java/com/android/server/audio/SettingsAdapter.java
+@@ -65,6 +65,23 @@ public class SettingsAdapter {
+         return Settings.System.putIntForUser(cr, name, value, userHandle);
+     }
+ 
++    /** Save a UI volume and its index range in one SettingsState snapshot. */
++    public boolean putSystemVolumeForUser(ContentResolver cr, String name,
++            int index, int max, int userHandle) {
++        android.os.Bundle args = new android.os.Bundle();
++        args.putInt(Settings.CALL_METHOD_USER_KEY, userHandle);
++        args.putInt("index", index);
++        args.putInt("max", max);
++        try {
++            android.os.Bundle result = cr.call(Settings.AUTHORITY,
++                    "avium_put_volume", name, args);
++            return result != null && result.getBoolean("ok");
++        } catch (RuntimeException e) {
++            android.util.Slog.w("AudioService", "Could not save volume range", e);
++            return false;
++        }
++    }
++
+     /**
+      * Wrapper methods for Settings.Secure
+      */
+diff --git a/services/core/java/com/android/server/audio/SoundDoseHelper.java b/services/core/java/com/android/server/audio/SoundDoseHelper.java
+index d413ca716..f5b1e6a29 100644
+--- a/services/core/java/com/android/server/audio/SoundDoseHelper.java
++++ b/services/core/java/com/android/server/audio/SoundDoseHelper.java
+@@ -330,8 +330,8 @@ public class SoundDoseHelper {
+         // The default safe volume index read here will be replaced by the actual value when
+         // the mcc is read by onConfigureSafeMedia()
+         // For now we use the same index for RS2 initial warning with CSD
+-        mSafeMediaVolumeIndex = mContext.getResources().getInteger(
+-                R.integer.config_safe_media_volume_index) * 10;
++        mSafeMediaVolumeIndex = mAudioService.rescaleLegacySafeMediaIndex(mContext.getResources().getInteger(
++                R.integer.config_safe_media_volume_index) * 10);
+ 
+         mSoundDose.set(AudioSystem.getSoundDoseInterface(mSoundDoseCallback));
+         // Csd will be initially disabled until the mcc is read in onConfigureSafeMedia()
+@@ -765,6 +765,20 @@ public class SoundDoseHelper {
+                 time);
+     }
+ 
++    /*package*/ void onVolumeStepsChanged() {
++        synchronized (mSafeMediaVolumeStateLock) {
++            // A pending approval refers to the previous range and must not be replayed.
++            mPendingVolumeCommand = null;
++            mSafeMediaVolumeIndex = mAudioService.rescaleLegacySafeMediaIndex(
++                    mContext.getResources().getInteger(R.integer.config_safe_media_volume_index)
++                            * 10);
++            for (int i = 0; i < mSafeMediaVolumeDevices.size(); i++) {
++                mSafeMediaVolumeDevices.setValueAt(i, SAFE_MEDIA_VOLUME_UNINITIALIZED);
++            }
++            initSafeMediaVolumeIndex();
++        }
++    }
++
+     /*package*/ void initSafeMediaVolumeIndex() {
+         for (int i = 0; i < mSafeMediaVolumeDevices.size(); ++i)  {
+             int deviceType = mSafeMediaVolumeDevices.keyAt(i);
+@@ -998,8 +1012,8 @@ public class SoundDoseHelper {
+         synchronized (mSafeMediaVolumeStateLock) {
+             int mcc = mContext.getResources().getConfiguration().mcc;
+             if ((mMcc != mcc) || ((mMcc == 0) && force)) {
+-                mSafeMediaVolumeIndex = mContext.getResources().getInteger(
+-                        com.android.internal.R.integer.config_safe_media_volume_index) * 10;
++                mSafeMediaVolumeIndex = mAudioService.rescaleLegacySafeMediaIndex(mContext.getResources().getInteger(
++                        com.android.internal.R.integer.config_safe_media_volume_index) * 10);
+                 initSafeMediaVolumeIndex();
+ 
+                 updateSafeMediaVolume_l(caller);
+diff --git a/services/core/java/com/android/server/audio/VolumeStepPolicy.java b/services/core/java/com/android/server/audio/VolumeStepPolicy.java
+new file mode 100644
+index 000000000..0a6ca2170
+--- /dev/null
++++ b/services/core/java/com/android/server/audio/VolumeStepPolicy.java
+@@ -0,0 +1,44 @@
++/*
++ * Copyright (C) 2026 The AviumUI Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.server.audio;
++
++/** Pure policy shared by the service's range, migration and safety paths. */
++final class VolumeStepPolicy {
++    static final int DEFAULT_STEPS = 15;
++    static final int FINE_STEPS = 30;
++    static final String GLOBAL_KEY = "avium_volume_steps";
++    static final String RANGE_SUFFIX = "_avium_max";
++
++    private VolumeStepPolicy() {}
++
++    static boolean isValidSteps(int steps) {
++        return steps == 7 || steps == 15 || steps == 30;
++    }
++
++    static int resolveSteps(int global, int override) {
++        if (isValidSteps(override)) return override;
++        return global == FINE_STEPS ? FINE_STEPS : DEFAULT_STEPS;
++    }
++
++    /** Preserve mute and endpoints; interpolate only the representable non-muted range. */
++    static int rescale(int index, int oldMin, int oldMax, int newMin, int newMax,
++            boolean roundDown) {
++        if (oldMin < 0 || newMin < 0 || oldMax <= oldMin || newMax <= newMin) {
++            throw new IllegalArgumentException("Invalid volume index range");
++        }
++        if (index <= 0) return 0;
++        final long clamped = Math.max(oldMin, Math.min(oldMax, index));
++        final long numerator = (clamped - oldMin) * (newMax - newMin);
++        final long denominator = oldMax - oldMin;
++        final long rounding = roundDown ? 0 : denominator / 2;
++        final int result = newMin + (int) ((numerator + rounding) / denominator);
++        return !roundDown && newMin == 0 ? Math.max(1, result) : result;
++    }
++
++    /** A failed or unknown metadata value must not become a divisor or amplify arbitrarily. */
++    static int persistedMax(int value, int legacyMax) {
++        return isValidSteps(value) || value == legacyMax ? value : legacyMax;
++    }
++}
+diff --git a/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java b/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
+index 3887f2ec5..d45111bbb 100644
+--- a/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
++++ b/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
+@@ -6,17 +6,13 @@
+ 
+ package com.android.server.wm;
+ 
+-import static org.rising.DebugConstants.DEBUG_POP_UP;
+-
+ import android.content.Context;
+ import android.graphics.Canvas;
+ import android.graphics.Color;
+ import android.graphics.Paint;
+-import android.graphics.Paint.Style;
++import android.graphics.Point;
+ import android.graphics.Rect;
+ import android.graphics.RectF;
+-import android.graphics.Point;
+-import android.util.Slog;
+ import android.view.MotionEvent;
+ import android.view.Surface;
+ import android.view.SurfaceControl;
+@@ -26,111 +22,106 @@ import android.view.ViewConfiguration;
+ import com.android.internal.R;
+ 
+ class MiniWindowEdgeBarHelper {
+-
+-    private static final String TAG = "MiniWindowEdgeBarHelper";
+-
+-    private static final int EDGE_BAR_COLOR = Color.parseColor("#FFF0F2F2");
+-
+-    private static final float MINI_WINDOW_SCALE_EXIT_MAX = 0.86f;
+-    private static final float MINI_WINDOW_SCALE_EXIT_MIN = 0.6f;
+-
+-    private static final int DRAG_SCALE_TYPE_NONE = 0;
+-    private static final int DRAG_SCALE_TYPE_TO_PINNED = 1;
+-    private static final int DRAG_SCALE_TYPE_TO_FULL = 2;
++    private static final int AXIS_NONE = 0;
++    private static final int AXIS_MOVE = 1;
++    private static final int AXIS_RESIZE = 2;
++    private static final int EXIT_NONE = 0;
++    private static final int EXIT_PINNED = 1;
++    private static final int EXIT_FULL = 2;
++    private static final float MIN_SCALE = 0.35f;
++    private static final float MAX_SCALE = 1.3f;
++    private static final float EXIT_DRAG_FRACTION = 0.12f;
+ 
+     private final RectF mBarBounds = new RectF();
+     private final RectF mBarTouchBounds = new RectF();
+-
++    private final Point mStartCenterPos = new Point();
++    private final Rect mStartDisplayBounds = new Rect();
+     private Paint mPaint;
+-    private Task mTask;
++    private volatile Task mTask;
+     private TaskWindowSurfaceInfo mTaskWindowSurfaceInfo;
+-    private View mView;
+-
++    private volatile View mView;
++    private volatile boolean mListening;
++    private volatile int mGestureGeneration;
++    // Task geometry and gesture state are guarded by the task's WM global lock.
++    private boolean mGestureActive;
++    private boolean mConsumeGesture;
++    private int mDragAxis;
++    private int mExitTarget;
++    private float mStartX;
++    private float mStartY;
++    private float mStartScale;
++    private float mDragExtent;
++    private float mDragSlop;
+     private int mBarHeight;
+     private int mBarMargin;
+     private int mBarRadius;
+     private int mBarWidth;
+ 
+-    private float mDragSlop;
+-
+-    private boolean mScrolling = false;
+-    private boolean mGestureActive;
+-    private int mGestureGeneration;
+-    private boolean mListening = false;
+-
+-    private int mDragScaleType = DRAG_SCALE_TYPE_NONE;
+-    private float mStartScale = 1.0f;
+-    private Point mStartCenterPos = new Point();
+-
+-    void onDragResizeChanged(float scale, Rect displayBound, boolean isLandscape) {
+-        if (mListening && mView != null) {
+-            final int gestureGeneration = mGestureGeneration;
+-            final View view = mView;
+-            final Task task = mTask;
+-            final Rect bounds = new Rect(displayBound.left, displayBound.top,
+-                    displayBound.right, displayBound.bottom);
+-            view.postOnAnimation(() -> {
+-                // A queued frame may outlive a canceled drag, hidden bar or replaced task.
++    void onDragResizeChanged(float scale, Rect bounds, boolean isLandscape) {
++        final View view = mView;
++        final Task task = mTask;
++        if (!mListening || view == null || task == null) return;
++        final int generation = mGestureGeneration;
++        final Rect copy = new Rect(bounds);
++        view.postOnAnimation(() -> {
++            synchronized (task.mWmService.mGlobalLock) {
+                 if (!mListening || mView != view || mTask != task
+-                        || mGestureGeneration != gestureGeneration) {
+-                    return;
+-                }
+-                updateBoundsOnDrag(scale, bounds, isLandscape);
++                        || generation != mGestureGeneration) return;
++                updateBoundsOnDrag(scale, copy, isLandscape);
+                 view.invalidate();
+-            });
+-        }
++            }
++        });
+     }
+ 
+     void onResizeChanged() {
+-        postBoundsUpdate();
+-    }
+-
+-    private void postBoundsUpdate() {
+-        if (mListening && mView != null) {
+-            final int gestureGeneration = mGestureGeneration;
+-            final View view = mView;
+-            final Task task = mTask;
+-            view.postOnAnimation(() -> {
++        final View view = mView;
++        final Task task = mTask;
++        if (!mListening || view == null || task == null) return;
++        final int generation = mGestureGeneration;
++        view.postOnAnimation(() -> {
++            synchronized (task.mWmService.mGlobalLock) {
+                 if (!mListening || mView != view || mTask != task
+-                        || mGestureGeneration != gestureGeneration) {
+-                    return;
+-                }
++                        || generation != mGestureGeneration) return;
+                 updateBounds();
+                 view.invalidate();
+-            });
+-        }
++            }
++        });
+     }
+ 
+     void onVisibilityChanged(int visibility) {
+-        if (visibility == View.VISIBLE) {
+-            mListening = true;
+-            updateBounds();
+-        } else {
+-            resetGestureState();
+-            mListening = false;
++        final Task task = mTask;
++        if (task == null) {
++            mListening = visibility == View.VISIBLE;
++            return;
++        }
++        synchronized (task.mWmService.mGlobalLock) {
++            if (mTask != task) return;
++            if (visibility != View.VISIBLE) cancelGesture();
++            mListening = visibility == View.VISIBLE;
++            if (mListening) updateBounds();
+         }
+     }
+ 
+     void onOrientationChanged() {
+-        // A stream started on the old edge cannot continue using its old touch axis.
+-        resetGestureState();
+-        postBoundsUpdate();
++        final Task task = mTask;
++        if (task == null) return;
++        synchronized (task.mWmService.mGlobalLock) {
++            if (mTask != task) return;
++            cancelGesture();
++            onResizeChanged();
++        }
+     }
+ 
+     void onDraw(Canvas canvas) {
+-        if (!mBarBounds.isEmpty()) {
+-            canvas.drawRoundRect(mBarBounds, mBarRadius, mBarRadius, mPaint);
++        final Task task = mTask;
++        if (task == null) return;
++        synchronized (task.mWmService.mGlobalLock) {
++            if (mTask == task && !mBarBounds.isEmpty()) {
++                canvas.drawRoundRect(mBarBounds, mBarRadius, mBarRadius, mPaint);
++            }
+         }
+     }
+ 
+-    private float mStartX = 0f;
+-    private float mStartY = 0f;
+-    private boolean mHorizontalDrag;
+-    private float mDragExtent;
+-    private float mCurrentScale = 1.0f;
+-    private static final float MIN_SCALE = 0.35f;
+-    private static final float MAX_SCALE = 1.3f;
+-
+     boolean onScroll(MotionEvent e1, MotionEvent e2, float distanceX, float distanceY) {
+         return true;
+     }
+@@ -138,221 +129,185 @@ class MiniWindowEdgeBarHelper {
+     private void resetGestureState() {
+         mGestureGeneration++;
+         mGestureActive = false;
+-        mScrolling = false;
+-        mStartX = 0f;
+-        mStartY = 0f;
+-        mDragExtent = 0f;
+-        mDragScaleType = DRAG_SCALE_TYPE_NONE;
++        mConsumeGesture = false;
++        mDragAxis = AXIS_NONE;
++        mExitTarget = EXIT_NONE;
++    }
++
++    private boolean canManipulateTask() {
++        return mTask != null && mTaskWindowSurfaceInfo != null && mTask.isAttached()
++                && mTask.isVisibleRequested() && mTask.mDisplayContent != null
++                && mTask.getWindowConfiguration().isMiniExtWindowMode()
++                && !PopUpWindowController.getInstance().isPopUpTaskExiting(mTask);
+     }
+ 
+     private void handleActionDown(MotionEvent event) {
+-        // A new stream must never inherit a completed tap, cancel or another task's drag.
+-        resetGestureState();
+-        if (!mListening || mView == null || mTask == null
+-                || mTask.mDisplayContent == null || mTaskWindowSurfaceInfo == null
+-                || !mBarTouchBounds.contains(event.getRawX(), event.getRawY())) {
+-            return;
+-        }
+-        mGestureActive = true;
++        cancelGesture();
++        if (!mListening || mView == null || !canManipulateTask()
++                || !mBarTouchBounds.contains(event.getRawX(), event.getRawY())) return;
++        mGestureActive = mConsumeGesture = true;
+         mStartX = event.getRawX();
+         mStartY = event.getRawY();
+-        // Follow the visible handle: landscape draws it on the right, portrait below.
+-        // Latch the axis and display extent so rotation cannot flip an ongoing drag.
+-        mHorizontalDrag = mBarBounds.height() > mBarBounds.width();
+-        final Rect displayBounds = new Rect();
+-        if (mTask != null && mTask.mDisplayContent != null) {
+-            mTask.mDisplayContent.getBounds(displayBounds);
+-        }
+-        if (displayBounds.isEmpty()) {
+-            final android.util.DisplayMetrics metrics =
+-                    mView.getContext().getResources().getDisplayMetrics();
+-            mDragExtent = mHorizontalDrag ? metrics.widthPixels : metrics.heightPixels;
+-        } else {
+-            mDragExtent = mHorizontalDrag ? displayBounds.width() : displayBounds.height();
+-        }
+-        if (mTaskWindowSurfaceInfo != null) {
+-            mStartScale = mTaskWindowSurfaceInfo.getWindowSurfaceScale();
+-            mCurrentScale = mStartScale;
+-            mStartCenterPos = mTaskWindowSurfaceInfo.getWindowCenterPosition();
+-        }
++        mStartScale = mTaskWindowSurfaceInfo.getWindowSurfaceScale();
++        mStartCenterPos.set(mTaskWindowSurfaceInfo.getWindowCenterPosition());
++        mTask.mDisplayContent.getBounds(mStartDisplayBounds);
++        mDragExtent = mStartDisplayBounds.height();
+     }
+ 
+     private void handleActionMove(MotionEvent event) {
+-        if (!mGestureActive || mTaskWindowSurfaceInfo == null || mTask == null
+-                || mTask.mDisplayContent == null) {
+-            resetGestureState();
++        if (!mGestureActive) return;
++        if (!canManipulateTask()) {
++            cancelGesture();
++            // Keep a canceled, accepted stream out of the dimmer's outside-tap detector.
++            mConsumeGesture = true;
+             return;
+         }
+-        final float dragDistance = mHorizontalDrag
+-                ? event.getRawX() - mStartX : event.getRawY() - mStartY;
+-        if (!mScrolling) {
+-            if (Math.abs(dragDistance) > mDragSlop) {
+-                mScrolling = true;
+-            } else {
+-                return;
+-            }
+-        }
+-
+-        if (mDragExtent <= 0f) {
++        final Rect display = new Rect();
++        mTask.mDisplayContent.getBounds(display);
++        if (!display.equals(mStartDisplayBounds)) {
++            // Rotation can beat the UI configuration callback. Do not interpret a
++            // remaining MOVE/UP using the old display's coordinates or thresholds.
++            cancelGesture();
++            mConsumeGesture = true;
+             return;
+         }
+-        float scaleDelta = (dragDistance / mDragExtent) * 1.2f;
+-        float newScale = mStartScale + scaleDelta;
+-        newScale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, newScale));
+-        mCurrentScale = newScale;
+-
+-        int newDragScaleType = DRAG_SCALE_TYPE_NONE;
+-        if (newScale <= MINI_WINDOW_SCALE_EXIT_MIN) {
+-            newDragScaleType = DRAG_SCALE_TYPE_TO_PINNED;
+-        } else if (newScale >= MINI_WINDOW_SCALE_EXIT_MAX) {
+-            newDragScaleType = DRAG_SCALE_TYPE_TO_FULL;
++        final float dx = event.getRawX() - mStartX;
++        final float dy = event.getRawY() - mStartY;
++        if (mDragAxis == AXIS_NONE) {
++            if (Math.max(Math.abs(dx), Math.abs(dy)) <= mDragSlop) return;
++            // Lock the first deliberate direction until UP/CANCEL; diagonals cannot
++            // accidentally change a move into a fullscreen/pinned request mid-stream.
++            mDragAxis = Math.abs(dx) > Math.abs(dy) ? AXIS_MOVE : AXIS_RESIZE;
+         }
+-
+-        if (newDragScaleType != mDragScaleType) {
+-            mDragScaleType = newDragScaleType;
+-            if (mDragScaleType != DRAG_SCALE_TYPE_NONE) {
+-                PopUpWindowController.getInstance().triggerVibrate();
+-            }
++        if (mDragAxis == AXIS_MOVE) {
++            applyWindowGeometry(mStartScale, new Point(
++                    mStartCenterPos.x + Math.round(dx), mStartCenterPos.y + Math.round(dy)));
++            return;
+         }
+-
+-        applyWindowScale(newScale);
++        if (mDragExtent <= 0f) return;
++        final float scale = Math.max(MIN_SCALE,
++                Math.min(MAX_SCALE, mStartScale + dy / mDragExtent * 1.2f));
++        final float threshold = Math.max(mDragSlop * 3f,
++                mDragExtent * EXIT_DRAG_FRACTION);
++        final int target = dy <= -threshold ? EXIT_PINNED
++                : dy >= threshold ? EXIT_FULL : EXIT_NONE;
++        if (target != mExitTarget) {
++            mExitTarget = target;
++            if (target != EXIT_NONE) PopUpWindowController.getInstance().triggerVibrate();
++        }
++        applyWindowGeometry(scale, mStartCenterPos);
+     }
+ 
+-    private void applyWindowScale(float scale) {
+-        if (mTask == null || mTask.mSurfaceControl == null || mTaskWindowSurfaceInfo == null
+-                || mTask.mDisplayContent == null) {
+-            return;
+-        }
+-        final DisplayContent displayContent = mTask.mDisplayContent;
++    private void applyWindowGeometry(float scale, Point center) {
++        if (!canManipulateTask()) return;
++        final SurfaceControl surface = mTask.mSurfaceControl;
++        if (surface == null || !surface.isValid()) return;
+         mTaskWindowSurfaceInfo.cancelPopUpViewAnimation();
+-
+-        Rect displayBound = new Rect();
+-        displayContent.getBounds(displayBound);
+-
+-        Point pos = new Point();
+-        Rect bounds = mTask.getBounds();
+-        float scaleFactor = WindowResizingAlgorithm.getPositionAndScaleFactorForTask(
+-                bounds, displayBound, mStartCenterPos, scale,
+-                false, pos);
+-
+-        mTaskWindowSurfaceInfo.setWindowSurfaceScale(scale);
+-        mTaskWindowSurfaceInfo.setWindowSurfaceScaleFactor(scaleFactor);
+-
+-        SurfaceControl leash = mTask.mSurfaceControl;
+-        if (leash != null && leash.isValid()) {
+-            float realScale = mTaskWindowSurfaceInfo.getWindowSurfaceRealScale();
+-            try (SurfaceControl.Transaction t = mTask.mWmService.mTransactionFactory.get()) {
+-                t.setPosition(leash, pos.x, pos.y)
+-                        .setScale(leash, realScale, realScale)
+-                        .apply();
+-            }
++        mTaskWindowSurfaceInfo.constrainMiniWindowGeometry(scale, center);
++        final Rect display = new Rect();
++        mTask.mDisplayContent.getBounds(display);
++        final Rect bounds = mTaskWindowSurfaceInfo.getTaskWindowSurfaceBoundsOnDrag(display);
++        final float realScale = mTaskWindowSurfaceInfo.getWindowSurfaceRealScale();
++        try (SurfaceControl.Transaction t = mTask.mWmService.mTransactionFactory.get()) {
++            t.setPosition(surface, bounds.left, bounds.top)
++                    .setScale(surface, realScale, realScale).apply();
+         }
+-
+-        final int displayRotation = displayContent.getRotation();
+-        final boolean isLandscape = displayRotation == Surface.ROTATION_90
+-                || displayRotation == Surface.ROTATION_270;
+-        DimmerWindow.getInstance().onDragResizeChanged(mTask, scale,
+-                mTaskWindowSurfaceInfo.getTaskWindowSurfaceBoundsOnDrag(displayBound), isLandscape);
++        // The handle follows the same rendered rectangle while moving and resizing.
++        updateBoundsOnDrag(mTaskWindowSurfaceInfo.getWindowSurfaceScale(), bounds, false);
++        if (mView != null) mView.invalidate();
+     }
+ 
+     boolean onTouchEvent(MotionEvent event) {
++        final Task task = mTask;
++        if (task == null) return false;
++        synchronized (task.mWmService.mGlobalLock) {
++            if (mTask != task) return false;
++            return onTouchEventLocked(event);
++        }
++    }
++
++    private boolean onTouchEventLocked(MotionEvent event) {
+         switch (event.getActionMasked()) {
+             case MotionEvent.ACTION_DOWN:
+                 handleActionDown(event);
+-                return mGestureActive;
+-
++                return mConsumeGesture;
+             case MotionEvent.ACTION_MOVE:
+-                if (!mGestureActive) return false;
++                if (!mConsumeGesture) return false;
+                 handleActionMove(event);
+-                // Once DOWN is accepted, keep its stream out of the dimmer's tap detector,
+-                // including moves below the drag threshold.
+                 return true;
+-
++            case MotionEvent.ACTION_POINTER_DOWN:
++                if (!mConsumeGesture) return false;
++                cancelGesture();
++                mConsumeGesture = true;
++                return true;
+             case MotionEvent.ACTION_UP:
+-                if (!mGestureActive) return false;
+-                final boolean finishDrag = mScrolling;
+-                final int dragScaleType = mDragScaleType;
+-                // Expire drag frames before completion queues its final bounds update.
++                if (!mConsumeGesture) return false;
++                handleActionMove(event);
++                final boolean resized = mGestureActive && mDragAxis == AXIS_RESIZE;
++                final int target = mExitTarget;
++                // Invalidate queued drag frames before the final mode/bounds update.
+                 resetGestureState();
+-                if (finishDrag) handleDragEnd(dragScaleType);
++                if (resized && canManipulateTask()) {
++                    if (target == EXIT_PINNED) {
++                        PopUpWindowController.getInstance().enterPinnedWindowingMode(mTask);
++                    } else if (target == EXIT_FULL) {
++                        PopUpWindowController.getInstance().exitMiniWindowingMode();
++                    } else {
++                        restoreOriginalState(true);
++                    }
++                }
++                onResizeChanged();
+                 return true;
+-
+             case MotionEvent.ACTION_CANCEL:
+-                if (!mGestureActive) return false;
+-                final boolean cancelDrag = mScrolling;
+-                resetGestureState();
+-                if (cancelDrag) restoreOriginalState();
++                if (!mConsumeGesture) return false;
++                cancelGesture();
++                onResizeChanged();
+                 return true;
+-        }
+-        return false;
+-    }
+-
+-    private void handleDragEnd(int dragScaleType) {
+-        if (mTask == null || mTask.mDisplayContent == null) {
+-            return;
+-        }
+-
+-        switch (dragScaleType) {
+-            case DRAG_SCALE_TYPE_TO_PINNED:
+-                PopUpWindowController.getInstance().enterPinnedWindowingMode(mTask);
+-                break;
+-
+-            case DRAG_SCALE_TYPE_TO_FULL:
+-                PopUpWindowController.getInstance().exitMiniWindowingMode();
+-                break;
+-
+-            case DRAG_SCALE_TYPE_NONE:
+             default:
+-                restoreOriginalState();
+-                break;
++                return mConsumeGesture;
+         }
++    }
+ 
+-        mDragScaleType = DRAG_SCALE_TYPE_NONE;
++    private void cancelGesture() {
++        final boolean restore = mGestureActive && mDragAxis != AXIS_NONE;
++        resetGestureState();
++        if (restore) restoreOriginalState(false);
+     }
+ 
+-    private void restoreOriginalState() {
+-        if (mTaskWindowSurfaceInfo == null || mTask == null || mTask.mDisplayContent == null) {
++    private void restoreOriginalState(boolean animate) {
++        if (!canManipulateTask()) return;
++        final Rect display = new Rect();
++        mTask.mDisplayContent.getBounds(display);
++        final Point center = new Point(mStartCenterPos);
++        float scale = mStartScale;
++        if (!mStartDisplayBounds.isEmpty() && !display.equals(mStartDisplayBounds)) {
++            scale = WindowResizingAlgorithm.getDefaultMiniWindowScale(
++                    mTask.getConfiguration().orientation, mTask.mDisplayContent.getRotation());
++            center.x = display.left + Math.round((float)
++                    (center.x - mStartDisplayBounds.left) / mStartDisplayBounds.width()
++                    * display.width());
++            center.y = display.top + Math.round((float)
++                    (center.y - mStartDisplayBounds.top) / mStartDisplayBounds.height()
++                    * display.height());
++        }
++        if (!animate) {
++            applyWindowGeometry(scale, center);
+             return;
+         }
+-        final DisplayContent displayContent = mTask.mDisplayContent;
+-        Rect displayBound = new Rect();
+-        displayContent.getBounds(displayBound);
+-
+-        final int displayRotation = displayContent.getRotation();
+-        final boolean isLandscape = displayRotation == Surface.ROTATION_90
+-                || displayRotation == Surface.ROTATION_270;
+-
+-        Point currentCenterPos = mTaskWindowSurfaceInfo.getWindowCenterPosition();
+-        Point startPos = new Point();
+-        Rect bounds = mTask.getBounds();
+-        float startScale = mTaskWindowSurfaceInfo.getWindowSurfaceScale();
+-        float startScaleFactor = WindowResizingAlgorithm.getPositionAndScaleFactorForTask(
+-                bounds, displayBound, currentCenterPos, startScale,
+-                false, startPos);
+-
+-        final boolean isPortrait = displayRotation == Surface.ROTATION_0 || displayRotation == Surface.ROTATION_180;
+-        float defaultScale = WindowResizingAlgorithm.getDefaultMiniWindowScale(
+-                mTask.getConfiguration().orientation, isPortrait);
+-        Point endPos = new Point();
+-        float endScaleFactor = WindowResizingAlgorithm.getPositionAndScaleFactorForTask(
+-                bounds, displayBound, currentCenterPos, defaultScale,
+-                false, endPos);
+-
+-        float startWinScale = startScale * startScaleFactor;
+-        float endWinScale = defaultScale * endScaleFactor;
+-
+-        mTaskWindowSurfaceInfo.setWindowSurfaceScale(defaultScale);
+-        mTaskWindowSurfaceInfo.setWindowSurfaceScaleFactor(endScaleFactor);
+-
+-        mTaskWindowSurfaceInfo.resizeWindowWithAnimation(startPos, endPos,
+-                bounds.width(), bounds.height(),
+-                startWinScale, endWinScale, displayBound, isLandscape);
++        final Rect start = mTaskWindowSurfaceInfo.getTaskWindowSurfaceBoundsOnDrag(display);
++        final float startScale = mTaskWindowSurfaceInfo.getWindowSurfaceRealScale();
++        mTaskWindowSurfaceInfo.constrainMiniWindowGeometry(scale, center);
++        final Rect end = mTaskWindowSurfaceInfo.getTaskWindowSurfaceBoundsOnDrag(display);
++        final Rect bounds = mTask.getBounds();
++        final int rotation = mTask.mDisplayContent.getRotation();
++        mTaskWindowSurfaceInfo.resizeWindowWithAnimation(new Point(start.left, start.top),
++                new Point(end.left, end.top), bounds.width(), bounds.height(), startScale,
++                mTaskWindowSurfaceInfo.getWindowSurfaceRealScale(), display,
++                rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270);
+     }
+ 
+     void updateResources() {
+-        if (getContext() == null) {
+-            return;
+-        }
++        if (getContext() == null) return;
+         mBarWidth = getContext().getResources().getDimensionPixelSize(R.dimen.mini_window_bar_width);
+         mBarHeight = getContext().getResources().getDimensionPixelSize(R.dimen.mini_window_bar_height);
+         mBarRadius = getContext().getResources().getDimensionPixelSize(R.dimen.mini_window_bar_radius);
+@@ -360,132 +315,62 @@ class MiniWindowEdgeBarHelper {
+     }
+ 
+     RectF getBarTouchBounds() {
+-        return new RectF(mBarTouchBounds);
++        final Task task = mTask;
++        if (task == null) return new RectF();
++        synchronized (task.mWmService.mGlobalLock) {
++            return mTask == task ? new RectF(mBarTouchBounds) : new RectF();
++        }
+     }
+ 
+     void setUp(View view) {
+         mView = view;
+         updateResources();
+-
+         mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+-        mPaint.setColor(EDGE_BAR_COLOR);
+-        mPaint.setStyle(Style.FILL);
+-
+-        mDragSlop = (float) ViewConfiguration.get(getContext()).getScaledTouchSlop();
+-
+-        updateBounds();
++        mPaint.setColor(Color.parseColor("#FFF0F2F2"));
++        mPaint.setStyle(Paint.Style.FILL);
++        mDragSlop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
++        onResizeChanged();
+     }
+ 
+     void setTask(Task task) {
+-        mTask = task;
+-        if (DEBUG_POP_UP) {
+-            Slog.d(TAG, "setTask: " + (task != null));
++        final Task lockTask = mTask != null ? mTask : task;
++        if (lockTask == null) return;
++        synchronized (lockTask.mWmService.mGlobalLock) {
++            cancelGesture();
++            mTask = task;
++            mTaskWindowSurfaceInfo = task == null ? null
++                    : task.mWindowContainerExt.getTaskWindowSurfaceInfo();
++            mBarBounds.setEmpty();
++            mBarTouchBounds.setEmpty();
++            onResizeChanged();
+         }
+-        if (mTask != null) {
+-            mTaskWindowSurfaceInfo = mTask.mWindowContainerExt.getTaskWindowSurfaceInfo();
+-        } else {
+-            mTaskWindowSurfaceInfo = null;
+-        }
+-        resetGestureState();
+-        onResizeChanged();
+     }
+ 
+     private void updateBoundsOnDrag(float scale, Rect bounds, boolean isLandscape) {
+-        final RectF barBounds = new RectF();
+         final float height = mBarHeight * scale;
+         final float margin = mBarMargin * scale;
+-        final float width = mBarWidth * scale;
+-        if (isLandscape) {
+-            barBounds.left = bounds.right + margin;
+-            barBounds.top = bounds.top + ((bounds.height() - width) / 2);
+-            barBounds.right = barBounds.left + height;
+-            barBounds.bottom = barBounds.top + width;
+-
+-            mBarTouchBounds.left = bounds.right;
+-            mBarTouchBounds.top = barBounds.top - margin * 3;
+-            mBarTouchBounds.right = barBounds.right + margin * 4;
+-            mBarTouchBounds.bottom = barBounds.bottom + margin * 3;
+-        } else {
+-            barBounds.left = bounds.left + ((bounds.width() - width) / 2);
+-            barBounds.top = bounds.bottom + margin;
+-            barBounds.right = barBounds.left + width;
+-            barBounds.bottom = barBounds.top + height;
+-
+-            mBarTouchBounds.left = bounds.left - margin * 3;
+-            mBarTouchBounds.top = bounds.bottom;
+-            mBarTouchBounds.right = bounds.right + margin * 3;
+-            mBarTouchBounds.bottom = barBounds.bottom + margin * 4;
+-        }
+-        mBarBounds.set(barBounds);
++        final float width = Math.min(mBarWidth * scale, bounds.width());
++        final float left = bounds.left + (bounds.width() - width) / 2f;
++        // Screen coordinates: the bottom edge is invariant under display rotation.
++        mBarBounds.set(left, bounds.bottom + margin,
++                left + width, bounds.bottom + margin + height);
++        mBarTouchBounds.set(bounds.left, bounds.bottom, bounds.right,
++                mBarBounds.bottom + margin * 4);
+     }
+ 
+     private void updateBounds() {
+-        final Task rootTask = mTask != null ? mTask.getRootTask() : null;
+-        if (rootTask == null || mTaskWindowSurfaceInfo == null || mView == null) {
++        if (!mListening || !canManipulateTask()) {
++            mBarBounds.setEmpty();
++            mBarTouchBounds.setEmpty();
+             return;
+         }
+-        if (!rootTask.getWindowConfiguration().isMiniExtWindowMode()) {
+-            return;
+-        }
+-        final RectF barBounds = new RectF();
+-        final Rect displayBound = new Rect();
+-        if (rootTask.mDisplayContent != null) {
+-            rootTask.mDisplayContent.getBounds(displayBound);
+-        }
+-        if (displayBound.isEmpty()) {
+-            return;
+-        }
+-        final Point pos = new Point();
+-        final Rect bound = rootTask.getBounds();
+-        final float scale = mTaskWindowSurfaceInfo.getWindowSurfaceScale();
+-        final float scaleFactor = WindowResizingAlgorithm.getPositionAndScaleFactorForTask(
+-                bound, displayBound, mTaskWindowSurfaceInfo.getWindowCenterPosition(), scale,
+-                false, pos);
+-        final float realScale = scale * scaleFactor;
+-        final Rect bounds = new Rect(0, 0, bound.width(), bound.height());
+-        bounds.scale(realScale);
+-        bounds.offsetTo(pos.x, pos.y);
+-
+-        final int displayRotation = rootTask.getWindowConfiguration().getDisplayRotation();
+-        final boolean isLandscape = displayRotation == Surface.ROTATION_90
+-                || displayRotation == Surface.ROTATION_270;
+-
+-        final float height = mBarHeight * scale;
+-        final float margin = mBarMargin * scale;
+-        final float width = mBarWidth * scale;
+-        if (isLandscape) {
+-            barBounds.left = bounds.right + margin;
+-            barBounds.top = bounds.top + ((bounds.height() - width) / 2);
+-            barBounds.right = barBounds.left + height;
+-            barBounds.bottom = barBounds.top + width;
+-
+-            mBarTouchBounds.left = bounds.right;
+-            mBarTouchBounds.top = barBounds.top - margin * 3;
+-            mBarTouchBounds.right = barBounds.right + margin * 4;
+-            mBarTouchBounds.bottom = barBounds.bottom + margin * 3;
+-        } else {
+-            barBounds.left = bounds.left + ((bounds.width() - width) / 2);
+-            barBounds.top = bounds.bottom + margin;
+-            barBounds.right = barBounds.left + width;
+-            barBounds.bottom = barBounds.top + height;
+-
+-            mBarTouchBounds.left = bounds.left - margin * 3;
+-            mBarTouchBounds.top = bounds.bottom;
+-            mBarTouchBounds.right = bounds.right + margin * 3;
+-            mBarTouchBounds.bottom = barBounds.bottom + margin * 4;
+-        }
+-        mBarBounds.set(barBounds);
+-    }
+-
+-    private boolean passedSlop(float startX, float startY, float x, float y) {
+-        return Math.abs(x - startX) > mDragSlop ||
+-                Math.abs(y - startY) > mDragSlop;
++        final Rect display = new Rect();
++        mTask.mDisplayContent.getBounds(display);
++        updateBoundsOnDrag(mTaskWindowSurfaceInfo.getWindowSurfaceScale(),
++                mTaskWindowSurfaceInfo.getTaskWindowSurfaceBoundsOnDrag(display), false);
+     }
+ 
+     private Context getContext() {
+-        if (mView == null) {
+-            return null;
+-        }
+-        return mView.getContext();
++        return mView == null ? null : mView.getContext();
+     }
+ }
+diff --git a/services/core/java/com/android/server/wm/PopUpWindowController.java b/services/core/java/com/android/server/wm/PopUpWindowController.java
+index 863c60ff3..80920aa44 100644
+--- a/services/core/java/com/android/server/wm/PopUpWindowController.java
++++ b/services/core/java/com/android/server/wm/PopUpWindowController.java
+@@ -729,7 +729,18 @@ public class PopUpWindowController {
+             rootTask.getBounds(startBounds);
+             rootTask.mWindowContainerExt.getFreezerExt().transitionFreeze(startBounds, info);
+             if (info != null) {
+-                info.resetWindowBoundaryGapToOrigin();
++                if (rootTask.getWindowConfiguration().isMiniExtWindowMode()
++                        && rootTask.mDisplayContent != null) {
++                    final Rect display = new Rect();
++                    rootTask.mDisplayContent.getBounds(display);
++                    final Rect gap = WindowResizingAlgorithm.getPinnedBoundaryGapAfterMoving(
++                            display, info.getTaskWindowSurfaceBounds(), 0f, 0f);
++                    info.setWindowBoundaryGap(gap.left, gap.top, gap.right, gap.bottom);
++                    info.setPinnedWindowVerticalPosRatio(
++                            info.getWindowCenterPosition(), display, true);
++                } else {
++                    info.resetWindowBoundaryGapToOrigin();
++                }
+             }
+             final Rect bounds = new Rect();
+             rootTask.getBounds(bounds);
+@@ -922,31 +933,7 @@ public class PopUpWindowController {
+                 }
+             }
+             
+-            if (rootTask != null && !task.getWindowConfiguration().isPopUpWindowMode()) {
+-                final TaskWindowSurfaceInfo surfaceInfo = rootTask.mWindowContainerExt.getTaskWindowSurfaceInfo();
+-                final Rect displayBound = new Rect();
+-                if (rootTask.mDisplayContent != null) {
+-                    rootTask.mDisplayContent.getBounds(displayBound);
+-                    if (WindowConfiguration.isMiniExtWindowMode(windowingMode)) {
+-                        final int displayRotation = rootTask.mDisplayContent.getRotation();
+-                        final boolean isLandscape = displayRotation == Surface.ROTATION_90
+-                                || displayRotation == Surface.ROTATION_270;
+-                        final int leftMargin = (int) (displayBound.width() * 0.15f);
+-                        final Point pos;
+-                        if (isLandscape) {
+-                            pos = new Point(leftMargin, displayBound.height() / 2);
+-                        } else {
+-                            pos = new Point(displayBound.width() / 2, displayBound.height() / 2);
+-                        }
+-                        surfaceInfo.resetWindowBoundaryGap();
+-                        surfaceInfo.setWindowSurfaceScale(WindowResizingAlgorithm.getDefaultMiniWindowScale(
+-                                rootTask.getConfiguration().orientation, rootTask.mDisplayContent.getRotation()));
+-                        surfaceInfo.setWindowCenterPosition(pos);
+-                        surfaceInfo.setCornerRadius(surfaceInfo.getMiniWindowCornerRadius());
+-                    }
+-                }
+-            }
+-            
++
+             if (!task.getWindowConfiguration().isPopUpWindowMode()) {
+                 capturePopUpViewTaskSnapshot(task);
+                 if (!skipPrepareTransition) {
+@@ -978,20 +965,11 @@ public class PopUpWindowController {
+                         final Rect displayBound = new Rect();
+                         if (rootTask.mDisplayContent != null) {
+                             rootTask.mDisplayContent.getBounds(displayBound);
+-                            final int displayRotation = rootTask.mDisplayContent.getRotation();
+-                            final boolean isLandscape = displayRotation == Surface.ROTATION_90
+-                                    || displayRotation == Surface.ROTATION_270;
+-                            final int leftMargin = (int) (displayBound.width() * 0.15f);
+-                            final Point pos;
+-                            if (isLandscape) {
+-                                pos = new Point(leftMargin, displayBound.height() / 2);
+-                            } else {
+-                                pos = new Point(displayBound.width() / 2, displayBound.height() / 2);
+-                            }
+-                            surfaceInfo.setWindowSurfaceScale(WindowResizingAlgorithm.getDefaultMiniWindowScale(
+-                                    rootTask.getConfiguration().orientation, rootTask.mDisplayContent.getRotation()));
+-                            surfaceInfo.setWindowCenterPosition(pos);
+-                            
++                            surfaceInfo.constrainMiniWindowGeometry(
++                                    surfaceInfo.getWindowSurfaceScale(),
++                                    surfaceInfo.getWindowCenterPosition());
++                            final Point pos = surfaceInfo.getWindowCenterPosition();
++
+                             final Point windowPos = new Point();
+                             final float scaleFactor = WindowResizingAlgorithm.getPositionAndScaleFactorForTask(
+                                     bounds, displayBound, pos, surfaceInfo.getWindowSurfaceScale(),
+@@ -1404,26 +1382,9 @@ public class PopUpWindowController {
+             final Rect startBounds = new Rect();
+             rootTask.getBounds(startBounds);
+             rootTask.mWindowContainerExt.getFreezerExt().transitionFreeze(startBounds, surfaceInfo);
+-            final Rect displayBound = new Rect();
+-            if (rootTask.mDisplayContent != null) {
+-                rootTask.mDisplayContent.getBounds(displayBound);
+-                final int displayRotation = rootTask.mDisplayContent.getRotation();
+-                final boolean isLandscape = displayRotation == Surface.ROTATION_90
+-                        || displayRotation == Surface.ROTATION_270;
+-                final int leftMargin = (int) (displayBound.width() * 0.15f);
+-                final Point pos;
+-                if (isLandscape) {
+-                    pos = new Point(leftMargin, displayBound.height() / 2);
+-                } else {
+-                    pos = new Point(displayBound.width() / 2, displayBound.height() / 2);
+-                }
+-                surfaceInfo.resetWindowBoundaryGap();
+-                float defaultScale = WindowResizingAlgorithm.getDefaultMiniWindowScale(
+-                        rootTask.getConfiguration().orientation, rootTask.mDisplayContent.getRotation());
+-                surfaceInfo.setWindowSurfaceScale(defaultScale);
+-                surfaceInfo.setWindowCenterPosition(pos);
+-                surfaceInfo.setCornerRadius(surfaceInfo.getMiniWindowCornerRadius());
+-            }
++            // Preserve the pinned center; the mode-change handler fits the expanded window
++            // inside the current display without changing its side.
++            surfaceInfo.resetWindowBoundaryGap();
+ 
+             rootTask.setWindowingMode(WINDOWING_MODE_MINI_WINDOW_EXT);
+             mAtmService.setFocusedTask(rootTask.mTaskId);
+diff --git a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+index 361f0eab0..938c8f0d6 100644
+--- a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
++++ b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+@@ -320,6 +320,44 @@ class TaskWindowSurfaceInfo {
+         return result;
+     }
+ 
++    private final Rect mMiniDisplayBounds = new Rect();
++
++    // Called under the WM global lock. Keep the app and the bottom handle inside the
++    // usable display, using the orientation-dependent surface factor, not raw task size.
++    void constrainMiniWindowGeometry(float scale, Point center) {
++        if (mTask.mDisplayContent == null) return;
++        final Rect display = new Rect();
++        mTask.mDisplayContent.getBounds(display);
++        final Rect bounds = mTask.getBounds();
++        if (display.isEmpty() || bounds.isEmpty()) return;
++        final Rect movement = new Rect(display);
++        movement.inset(mTask.mDisplayContent.getInsetsStateController().getRawInsetsState()
++                .calculateInsets(display, null, android.view.WindowInsets.Type.systemBars()
++                        | android.view.WindowInsets.Type.displayCutout(), true));
++        final android.content.res.Resources resources = mService.mContext.getResources();
++        final int margin = resources.getDimensionPixelSize(
++                com.android.internal.R.dimen.mini_window_bar_margin);
++        final int barHeight = resources.getDimensionPixelSize(
++                com.android.internal.R.dimen.mini_window_bar_height);
++        movement.inset(margin, margin);
++        // The touch region extends four margins below the painted handle.
++        movement.bottom -= (int) Math.ceil((barHeight + margin * 5) * scale);
++        if (movement.isEmpty()) return;
++        final Point position = new Point();
++        final float factor = WindowResizingAlgorithm.getPositionAndScaleFactorForTask(
++                bounds, display, center, scale, false, position);
++        scale = Math.min(scale, Math.min((float) movement.width() / (bounds.width() * factor),
++                (float) movement.height() / (bounds.height() * factor)));
++        final Point constrained = new Point(center);
++        WindowResizingAlgorithm.clampMiniWindowCenter(movement,
++                (int) Math.ceil(bounds.width() * scale * factor),
++                (int) Math.ceil(bounds.height() * scale * factor), constrained);
++        setWindowSurfaceScale(scale);
++        setWindowSurfaceScaleFactor(factor);
++        setWindowCenterPosition(constrained);
++        mMiniDisplayBounds.set(display);
++    }
++
+     void onWindowingModeChanged(int preWindowMode) {
+         final WindowConfiguration winConfig = mTask.getConfiguration().windowConfiguration;
+         final boolean isMiniWindow = winConfig.isMiniExtWindowMode();
+@@ -357,24 +395,14 @@ class TaskWindowSurfaceInfo {
+         }
+         if (isMiniWindow) {
+             resetDraggingState();
+-            if (!isPrevMiniWindow) {
+-                final Rect displayBound = new Rect();
+-                if (mTask.mDisplayContent != null) {
+-                    mTask.mDisplayContent.getBounds(displayBound);
+-                    final int displayRotation = mTask.mDisplayContent.getRotation();
+-                    final boolean isLandscape = displayRotation == Surface.ROTATION_90
+-                            || displayRotation == Surface.ROTATION_270;
+-                    final int leftMargin = (int) (displayBound.width() * 0.15f);
+-                    final Point pos;
+-                    if (isLandscape) {
+-                        pos = new Point(leftMargin, displayBound.height() / 2);
+-                    } else {
+-                        pos = new Point(displayBound.width() / 2, displayBound.height() / 2);
+-                    }
+-                    setWindowSurfaceScale(WindowResizingAlgorithm.getDefaultMiniWindowScale(
+-                            mTask.getConfiguration().orientation, mTask.mDisplayContent.getRotation()));
+-                    setWindowCenterPosition(pos);
+-                }
++            if (!isPrevMiniWindow && mTask.mDisplayContent != null) {
++                final Rect display = new Rect();
++                mTask.mDisplayContent.getBounds(display);
++                final Point center = isPrevPopUpWindow ? getWindowCenterPosition()
++                        : new Point(display.centerX(), display.centerY());
++                constrainMiniWindowGeometry(WindowResizingAlgorithm.getDefaultMiniWindowScale(
++                        mTask.getConfiguration().orientation,
++                        mTask.mDisplayContent.getRotation()), center);
+             }
+             mCornerRadius = mMiniWindowCornerRadius;
+         } else if (mTask.getWindowConfiguration().isPinnedExtWindowMode()) {
+@@ -435,6 +463,28 @@ class TaskWindowSurfaceInfo {
+         }
+     }
+ 
++    // Both WM configuration propagation and rotation completion enter here. The
++    // first caller remaps the stored center; constrain updates the display anchor,
++    // so the second callback does not apply the mapping twice. Drag coordinates
++    // already expressed in the current display bypass this remapping.
++    private void updateMiniWindowGeometryForDisplayChange() {
++        if (mTask.mDisplayContent == null) return;
++        final Rect display = new Rect();
++        mTask.mDisplayContent.getBounds(display);
++        if (display.isEmpty()) return;
++        final Point center = getWindowCenterPosition();
++        if (!mMiniDisplayBounds.isEmpty() && !mMiniDisplayBounds.equals(display)) {
++            center.x = display.left + Math.round((float)
++                    (center.x - mMiniDisplayBounds.left) / mMiniDisplayBounds.width()
++                    * display.width());
++            center.y = display.top + Math.round((float)
++                    (center.y - mMiniDisplayBounds.top) / mMiniDisplayBounds.height()
++                    * display.height());
++        }
++        constrainMiniWindowGeometry(WindowResizingAlgorithm.getDefaultMiniWindowScale(
++                mTask.getConfiguration().orientation, mTask.mDisplayContent.getRotation()), center);
++    }
++
+     void onRotationChanged() {
+         if (mTask.mDisplayContent == null) {
+             return;
+@@ -446,10 +496,7 @@ class TaskWindowSurfaceInfo {
+         }
+         
+         if (mTask.getConfiguration().windowConfiguration.isMiniExtWindowMode()) {
+-            final Point pos = new Point(displayBound.width() / 2, displayBound.height() / 2);
+-            setWindowSurfaceScale(WindowResizingAlgorithm.getDefaultMiniWindowScale(
+-                    mTask.getConfiguration().orientation, mTask.mDisplayContent.getRotation()));
+-            setWindowCenterPosition(pos);
++            updateMiniWindowGeometryForDisplayChange();
+         } else if (mTask.getConfiguration().windowConfiguration.isPinnedExtWindowMode()) {
+             if (mIsDockedToEdge) {
+                 updateDockedPositionAfterRotation(displayBound);
+@@ -514,8 +561,7 @@ class TaskWindowSurfaceInfo {
+                 || (WindowConfiguration.WINDOW_CONFIG_ROTATION & diff) != 0) {
+             if (mTask.getWindowConfiguration().isMiniExtWindowMode()
+                     && mTask.mDisplayContent != null) {
+-                setWindowSurfaceScale(WindowResizingAlgorithm.getDefaultMiniWindowScale(
+-                        mTask.getConfiguration().orientation, mTask.mDisplayContent.getRotation()));
++                updateMiniWindowGeometryForDisplayChange();
+             }
+             DimmerWindow.getInstance().onResizeChanged();
+         }
+diff --git a/services/core/java/com/android/server/wm/WindowResizingAlgorithm.java b/services/core/java/com/android/server/wm/WindowResizingAlgorithm.java
+index d7a0d65ac..2360de41f 100644
+--- a/services/core/java/com/android/server/wm/WindowResizingAlgorithm.java
++++ b/services/core/java/com/android/server/wm/WindowResizingAlgorithm.java
+@@ -185,6 +185,19 @@ class WindowResizingAlgorithm {
+         return outFactor;
+     }
+ 
++    static void clampMiniWindowCenter(Rect movementBounds, int renderedWidth,
++            int renderedHeight, Point center) {
++        if (movementBounds.isEmpty()) return;
++        final int halfWidth = (renderedWidth + 1) / 2;
++        final int halfHeight = (renderedHeight + 1) / 2;
++        center.x = renderedWidth >= movementBounds.width() ? movementBounds.centerX()
++                : Math.max(movementBounds.left + halfWidth,
++                        Math.min(movementBounds.right - halfWidth, center.x));
++        center.y = renderedHeight >= movementBounds.height() ? movementBounds.centerY()
++                : Math.max(movementBounds.top + halfHeight,
++                        Math.min(movementBounds.bottom - halfHeight, center.y));
++    }
++
+     static float getScaleForTask(Rect bound, Rect displayBound, Point center, float x, float y) {
+         final int w = bound.width();
+         final int h = bound.height();

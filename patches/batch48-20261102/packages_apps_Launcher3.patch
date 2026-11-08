@@ -1,0 +1,106 @@
+diff --git a/quickstep/src/com/android/launcher3/QuickstepTransitionManager.java b/quickstep/src/com/android/launcher3/QuickstepTransitionManager.java
+index ae06373..cfeb0cb 100644
+--- a/quickstep/src/com/android/launcher3/QuickstepTransitionManager.java
++++ b/quickstep/src/com/android/launcher3/QuickstepTransitionManager.java
+@@ -45,6 +45,7 @@ import static com.android.app.animation.Interpolators.EXAGGERATED_EASE;
+ import static com.android.app.animation.Interpolators.LINEAR;
+ import static com.android.internal.util.LatencyTracker.ACTION_DESKTOP_MODE_EXIT_MODE_ON_LAST_WINDOW_CLOSE;
+ import static com.android.launcher3.BaseActivity.EVENT_DESTROYED;
++import static com.android.launcher3.BaseActivity.EVENT_RESUMED;
+ import static com.android.launcher3.BaseActivity.INVISIBLE_ALL;
+ import static com.android.launcher3.BaseActivity.INVISIBLE_BY_APP_TRANSITIONS;
+ import static com.android.launcher3.BaseActivity.INVISIBLE_BY_PENDING_FLAGS;
+@@ -77,9 +78,12 @@ import android.animation.AnimatorSet;
+ import android.animation.ObjectAnimator;
+ import android.animation.ValueAnimator;
+ import android.app.ActivityOptions;
++import android.app.ActivityManager;
++import android.app.ActivityTaskManager;
+ import android.app.WindowConfiguration;
+ import android.app.role.RoleManager;
+ import android.content.ComponentName;
++import android.content.Intent;
+ import android.content.res.Resources;
+ import android.graphics.Color;
+ import android.graphics.Matrix;
+@@ -147,6 +151,7 @@ import com.android.launcher3.uioverrides.QuickstepLauncher;
+ import com.android.launcher3.util.ActivityOptionsWrapper;
+ import com.android.launcher3.util.RunnableList;
+ import com.android.launcher3.util.StableViewInfo;
++import com.android.launcher3.util.TraceHelper;
+ import com.android.launcher3.views.FloatingIconView;
+ import com.android.launcher3.widget.LauncherAppWidgetHostView;
+ import com.android.quickstep.LauncherBackAnimationController;
+@@ -368,9 +373,48 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
+      * @return ActivityOptions with remote animations that controls how the window of the opening
+      * targets are displayed.
+      */
++    private boolean isExistingMiniWindowLaunch(ItemInfo item) {
++        final Intent intent = item != null ? item.getIntent() : null;
++        final ComponentName component = item != null ? item.getTargetComponent() : null;
++        if (item == null || item.user == null || intent == null || component == null
++                || item.itemType != LauncherSettings.Favorites.ITEM_TYPE_APPLICATION
++                || !Intent.ACTION_MAIN.equals(intent.getAction())
++                || !intent.hasCategory(Intent.CATEGORY_LAUNCHER)) return false;
++        try {
++            // Visible tasks are returned before inactive history. One query at icon
++            // launch time, never on animation frames; don't use the desktop-only cache.
++            final List<ActivityManager.RunningTaskInfo> tasks = TraceHelper.allowIpcs(
++                    "miniIconLaunchTasks", () -> ActivityTaskManager.getInstance().getTasks(
++                            16, false, false, mLauncher.getDisplayId()));
++            for (ActivityManager.RunningTaskInfo task : tasks) {
++                if (task.userId == item.user.getIdentifier() && task.isVisible
++                        && task.baseActivity != null
++                        && task.displayId == mLauncher.getDisplayId()
++                        && WindowConfiguration.isMiniExtWindowMode(task.getWindowingMode())
++                        && component.getPackageName().equals(task.baseActivity.getPackageName())) {
++                    return true;
++                }
++            }
++        } catch (RuntimeException e) {
++            Log.w(TAG, "Unable to inspect mini launch; retaining normal launch animation", e);
++        }
++        return false;
++    }
++
+     public ActivityOptionsWrapper getActivityLaunchOptions(View v, ItemInfo itemInfo) {
+         boolean fromRecents = isLaunchingFromRecents(v, null /* targets */);
+         RunnableList onEndCallback = new RunnableList();
++        if (!fromRecents && isExistingMiniWindowLaunch(itemInfo)) {
++            // This is a live-window -> fullscreen geometry transition, not a new
++            // icon -> app launch. Let Shell own the popup leash and its snapshot.
++            final ActivityOptions options = ActivityOptions.makeBasic();
++            options.setLaunchCookie(StableViewInfo.toLaunchCookie(itemInfo));
++            final IRemoteCallback end = completeRunnableListCallback(onEndCallback, mLauncher);
++            options.setOnAnimationAbortListener(end);
++            options.setOnAnimationFinishedListener(end);
++            mLauncher.addEventCallback(EVENT_RESUMED, onEndCallback::executeAllAndDestroy);
++            return new ActivityOptionsWrapper(options, onEndCallback);
++        }
+ 
+         // Handle the case where an already visible task is launched which results in no transition
+         TaskRestartedDuringLaunchListener restartedListener =
+diff --git a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+index 7e854fc..4170f29 100644
+--- a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
++++ b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+@@ -1046,7 +1046,7 @@ public abstract class AbsSwipeUpHandler<
+                 showAviumGestureHint();
+             }
+         } else {
+-            mAviumGestureHintShown = false;
++            // Once per gesture: crossing the threshold again must not enqueue another toast.
+             if (mAviumGestureToast != null) {
+                 mAviumGestureToast.cancel();
+                 mAviumGestureToast = null;
+@@ -1055,7 +1055,9 @@ public abstract class AbsSwipeUpHandler<
+     }
+ 
+     private void showAviumGestureHint() {
+-        if (mContext == null) return;
++        if (mContext == null || com.android.internal.util.android.PopUpSettingsHelper.getControlValue(mContext,
++                com.android.internal.util.android.PopUpSettingsHelper.MINI_GESTURE_HINT,
++                1, 0, 1) == 0) return;
+         String hintText = mContext.getString(R.string.avium_gesture_freeform_hint);
+         mAviumGestureToast = Toast.makeText(mContext, hintText, Toast.LENGTH_SHORT);
+         mAviumGestureToast.setGravity(android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL, 0, 100);

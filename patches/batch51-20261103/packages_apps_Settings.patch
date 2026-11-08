@@ -1,0 +1,148 @@
+diff --git a/res/drawable/ic_mini_window_info.xml b/res/drawable/ic_mini_window_info.xml
+new file mode 100644
+index 0000000..4c517ff
+--- /dev/null
++++ b/res/drawable/ic_mini_window_info.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#FFFFFFFF" android:pathData="M11,7h2v2h-2zM11,11h2v6h-2zM12,2a10,10 0,1 0,0 20a10,10 0,0 0,0 -20zM12,4a8,8 0,1 1,0 16a8,8 0,0 1,0 -16z" android:fillType="evenOdd" />
++</vector>
+diff --git a/res/drawable/ic_mini_window_reset.xml b/res/drawable/ic_mini_window_reset.xml
+new file mode 100644
+index 0000000..4dcf951
+--- /dev/null
++++ b/res/drawable/ic_mini_window_reset.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
++    <path android:fillColor="#FFFFFFFF" android:pathData="M13,3c-4.97,0 -9,4.03 -9,9H1l4,4 4,-4H6c0,-3.87 3.13,-7 7,-7s7,3.13 7,7 -3.13,7 -7,7c-1.93,0 -3.68,-0.79 -4.94,-2.06l-1.42,1.42C8.27,20 10.51,21 13,21c4.97,0 9,-4.03 9,-9s-4.03,-9 -9,-9z" />
++</vector>
+diff --git a/res/layout/preference_mini_window_percent.xml b/res/layout/preference_mini_window_percent.xml
+index 6ff96f7..e9fe924 100644
+--- a/res/layout/preference_mini_window_percent.xml
++++ b/res/layout/preference_mini_window_percent.xml
+@@ -16,6 +16,16 @@
+             android:layout_marginStart="12dp" android:textAppearance="?android:attr/textAppearanceListItem"
+             android:textColor="?android:attr/textColorLink" android:background="?android:attr/selectableItemBackground"
+             android:clickable="true" android:focusable="true" />
++        <ImageButton android:id="@+id/mini_window_reset"
++            android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp"
++            android:src="@drawable/ic_mini_window_reset"
++            android:tint="?android:attr/textColorLink"
++            android:background="?android:attr/selectableItemBackgroundBorderless" />
++        <ImageButton android:id="@+id/mini_window_info"
++            android:layout_width="48dp" android:layout_height="48dp" android:padding="12dp"
++            android:src="@drawable/ic_mini_window_info"
++            android:tint="?android:attr/textColorSecondary"
++            android:background="?android:attr/selectableItemBackgroundBorderless" />
+     </LinearLayout>
+     <TextView android:id="@android:id/summary" android:layout_width="match_parent"
+         android:layout_height="wrap_content" android:textAppearance="?android:attr/textAppearanceSmall"
+diff --git a/res/values-zh-rCN/mini_window_numeric_controls.xml b/res/values-zh-rCN/mini_window_numeric_controls.xml
+new file mode 100644
+index 0000000..3697ba2
+--- /dev/null
++++ b/res/values-zh-rCN/mini_window_numeric_controls.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_reset_description">将%1$s恢复为默认%2$d%%</string>
++    <string name="mini_window_info_description">查看%1$s的计算说明</string>
++    <string name="mini_window_scale_calculation" formatted="false">100%表示按屏幕方向和窗口类型计算出的默认小窗大小。当前数值是在默认尺寸基础上缩放70%至130%，不是占整个屏幕的百分比。重置恢复100%；点击百分比可输入数值。</string>
++    <string name="mini_window_transparency_calculation" formatted="false">0%完全不透明，100%使控制条不可见。不透明度＝100%－透明度。即使完全透明，触摸区域仍保留。重置恢复0%；点击百分比可输入数值。</string>
++</resources>
+diff --git a/res/values-zh-rCN/mini_window_related.xml b/res/values-zh-rCN/mini_window_related.xml
+index 4747d30..32a1804 100644
+--- a/res/values-zh-rCN/mini_window_related.xml
++++ b/res/values-zh-rCN/mini_window_related.xml
+@@ -2,6 +2,6 @@
+ <!-- Copyright (C) 2026 The AviumUI Project; SPDX-License-Identifier: Apache-2.0 -->
+ <resources>
+     <string name="mini_window_related_settings">您可能还在找</string>
+-    <string name="mini_window_lightweight_settings">轻量小窗设置</string>
++    <string name="mini_window_lightweight_settings">轻量小窗 Next设置</string>
+     <string name="mini_window_lightweight_summary">侧边栏、启动手势与通知小窗</string>
+ </resources>
+diff --git a/res/values/mini_window_numeric_controls.xml b/res/values/mini_window_numeric_controls.xml
+new file mode 100644
+index 0000000..775ab0f
+--- /dev/null
++++ b/res/values/mini_window_numeric_controls.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_reset_description">Reset %1$s to %2$d%%</string>
++    <string name="mini_window_info_description">How %1$s is calculated</string>
++    <string name="mini_window_scale_calculation" formatted="false">100% is the default window size calculated for the display orientation and window type. The value scales that default size from 70% to 130%; it is not a percentage of the whole screen. Reset restores 100%. Tap the percentage to enter a number.</string>
++    <string name="mini_window_transparency_calculation" formatted="false">0% is fully opaque; 100% makes the control invisible. Opacity = 100% − transparency. The touch area remains available even when invisible. Reset restores 0%. Tap the percentage to enter a number.</string>
++</resources>
+diff --git a/res/values/mini_window_related.xml b/res/values/mini_window_related.xml
+index 5ad0191..c0d2091 100644
+--- a/res/values/mini_window_related.xml
++++ b/res/values/mini_window_related.xml
+@@ -2,6 +2,6 @@
+ <!-- Copyright (C) 2026 The AviumUI Project; SPDX-License-Identifier: Apache-2.0 -->
+ <resources>
+     <string name="mini_window_related_settings">Related settings</string>
+-    <string name="mini_window_lightweight_settings">Lightweight windows</string>
++    <string name="mini_window_lightweight_settings">Lightweight Windows Next settings</string>
+     <string name="mini_window_lightweight_summary">Sidebar, launch gestures and notification windows</string>
+ </resources>
+diff --git a/src/com/android/settings/display/MiniWindowPercentPreference.java b/src/com/android/settings/display/MiniWindowPercentPreference.java
+index aee4a60..2a8ef10 100644
+--- a/src/com/android/settings/display/MiniWindowPercentPreference.java
++++ b/src/com/android/settings/display/MiniWindowPercentPreference.java
+@@ -21,6 +21,7 @@ import com.android.settings.widget.SeekBarPreference;
+ public class MiniWindowPercentPreference extends SeekBarPreference {
+     private TextView mValueView;
+     private AlertDialog mDialog;
++    private int mDefaultPercent;
+ 
+     public MiniWindowPercentPreference(Context context, AttributeSet attrs) {
+         super(context, attrs);
+@@ -32,9 +33,38 @@ public class MiniWindowPercentPreference extends SeekBarPreference {
+         mValueView = (TextView) holder.findViewById(R.id.mini_window_percent_value);
+         mValueView.setEnabled(isEnabled());
+         mValueView.setOnClickListener(v -> showEditor());
++        final android.view.View reset = holder.findViewById(R.id.mini_window_reset);
++        reset.setEnabled(isEnabled());
++        reset.setContentDescription(getContext().getString(
++                R.string.mini_window_reset_description, getTitle(), mDefaultPercent));
++        reset.setOnClickListener(v -> {
++            if (isEnabled() && callChangeListener(mDefaultPercent)) setProgress(mDefaultPercent);
++        });
++        final android.view.View info = holder.findViewById(R.id.mini_window_info);
++        info.setEnabled(isEnabled());
++        info.setContentDescription(getContext().getString(
++                R.string.mini_window_info_description, getTitle()));
++        info.setOnClickListener(v -> showInformation());
+         updateValue();
+     }
+ 
++    @Override public void setDefaultProgress(int value) {
++        super.setDefaultProgress(value);
++        mDefaultPercent = value;
++    }
++
++    private void showInformation() {
++        if (!isEnabled() || (mDialog != null && mDialog.isShowing())) return;
++        final boolean scale = "avium_mini_default_scale".equals(getKey());
++        final AlertDialog dialog = new AlertDialog.Builder(getContext()).setTitle(getTitle())
++                .setMessage(scale ? R.string.mini_window_scale_calculation
++                        : R.string.mini_window_transparency_calculation)
++                .setPositiveButton(android.R.string.ok, null).create();
++        mDialog = dialog;
++        dialog.setOnDismissListener(d -> { if (mDialog == dialog) mDialog = null; });
++        dialog.show();
++    }
++
+     @Override public void setProgress(int value) {
+         super.setProgress(value);
+         updateValue();

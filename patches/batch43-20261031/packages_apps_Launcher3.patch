@@ -1,0 +1,59 @@
+diff --git a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+index 5fb5a20..28786e8 100644
+--- a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
++++ b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+@@ -1612,7 +1612,7 @@ public abstract class AbsSwipeUpHandler<
+         final GestureEndTarget finalEndTarget;
+         final float progress = mCurrentShift.value;
+         boolean isAviumGestureEnable = android.os.SystemProperties.getBoolean("persist.avium.launchergesture", false);
+-        if (progress > CUSTOM_GESTURE_TRIGGER_THRESHOLD && isAviumGestureEnable) {
++        if (!isCancel && progress > CUSTOM_GESTURE_TRIGGER_THRESHOLD && isAviumGestureEnable) {
+             onAviumFloatWindowGesture();
+             finalEndTarget = GestureState.GestureEndTarget.REJECT_HOME;
+         } else {
+@@ -2012,6 +2012,10 @@ public abstract class AbsSwipeUpHandler<
+                 animatorSet.setDuration(0).start();
+             }
+         } else if (mGestureState.getEndTarget() == REJECT_HOME) {
++            if (mPendingAviumFloatTaskId > 0) {
++                mGestureState.setState(STATE_END_TARGET_ANIMATION_FINISHED);
++                return;
++            }
+             AnimatorSet animatorSet = new AnimatorSet();
+             AnimationSuccessListener successListener = new AnimationSuccessListener() {
+                 @Override
+@@ -2396,10 +2400,13 @@ public abstract class AbsSwipeUpHandler<
+ 
+     @UiThread
+     private void finishRejectHome() {
++        final int miniTaskId = mPendingAviumFloatTaskId;
++        mPendingAviumFloatTaskId = -1;
+         if (mRecentsAnimationController != null) {
+             mRecentsAnimationController.finish(
+                     /* toHome=  */ false,
+-                    /* onFinishComplete= */ null,
++                    /* onFinishComplete= */ miniTaskId > 0
++                            ? () -> launchAviumFloatWindow(miniTaskId) : null,
+                     /* reason= */ new ActiveGestureLog.CompoundString(
+                             "AbsSwipeUpHandler.finishRejectHome"));
+         }
+@@ -3265,6 +3272,8 @@ public abstract class AbsSwipeUpHandler<
+         AbsSwipeUpHandler<?, ?, ?> newHandler(GestureState gestureState, long touchTimeMs);
+     }
+ 
++    private int mPendingAviumFloatTaskId = -1;
++
+     private void onAviumFloatWindowGesture() {
+         Log.d("AviumLauncher", "Custom gesture triggered. Getting current task to launch in freeform.");
+ 
+@@ -3284,6 +3293,10 @@ public abstract class AbsSwipeUpHandler<
+             return;
+         }
+ 
++        mPendingAviumFloatTaskId = taskId;
++    }
++
++    private void launchAviumFloatWindow(int taskId) {
+         final ActivityOptions options = ActivityOptions.makeBasic();
+         // Keep independent mini task identity, but start as a compact corner window.
+         options.setLaunchWindowingMode(WINDOWING_MODE_MINI_WINDOW_EXT);

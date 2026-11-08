@@ -1,0 +1,721 @@
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationAdapter.java b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationAdapter.java
+index 49e8685bd..6b6bb0f50 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationAdapter.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationAdapter.java
+@@ -127,6 +127,20 @@ class PopUpViewTransitionAnimationAdapter {
+         @Override
+         void onAnimationUpdateInner(SurfaceControl.Transaction t, long currentPlayTime) {
+             applyTransformation(t);
++            final Rect source = mChange.getStartAbsBounds();
++            final Rect end = mChange.getEndAbsBounds();
++            if (!source.isEmpty() && !end.isEmpty()) {
++                final float progress = mAnimation.getDuration() > 0
++                        ? Math.max(0f, Math.min(1f, (float) currentPlayTime / mAnimation.getDuration())) : 1f;
++                final float eased = PopUpViewTransitionAnimationSpec.INTERPOLATOR_MODE_CHANGING
++                        .getInterpolation(progress);
++                final float corner = mChange.mPopUpView.mStartCornerRadius
++                        + (mChange.mPopUpView.mEndCornerRadius - mChange.mPopUpView.mStartCornerRadius) * eased;
++                // Snapshot pixels use the old buffer dimensions; match the live
++                // end-buffer corner instead of covering it with a square card.
++                t.setCornerRadius(mLeash, corner * Math.min((float) source.width()/end.width(),
++                        (float) source.height()/end.height()));
++            }
+         }
+ 
+         @Override
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java b/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
+index 6ef6cfe25..4b11d01d4 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
+@@ -1076,12 +1076,15 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+                     // recents without consuming the bookend: it must play as its own
+                     // popup animation, starting at the captured gesture rectangle.
+                     // Consuming it here would apply its final geometry as a jump cut.
+-                    // Core's recents finish transaction otherwise resets this
+-                    // task to identity before Shell starts the next popup. Keep
+-                    // that intervening frame at the captured gesture rectangle.
+-                    prepareMiniWindowHandoff(info, mFinishMiniWindowTask.mToken,
+-                            mFinishMiniWindowTask.mTaskSurface, mFinishMiniWindowBounds,
+-                            mPendingFinishTransaction);
++                    // A separate recents finish apply exposes its cleanup frame
++                    // (old crop/corner/buffer) before the popup's first pose.
++                    // Queue cleanup as a PREFIX of the incoming start transaction:
++                    // its own parenting/rotation setup and the popup's first frame
++                    // must win, all in the very same submission.
++                    if (isMiniWindowHandoff(info, mFinishMiniWindowTask.mToken)) {
++                        prependMiniWindowCleanup(startT, mFinishTransaction,
++                                mPendingFinishTransaction);
++                    }
+                     onFinishInner(null /* wct */);
+                     return;
+                 }
+@@ -2001,36 +2004,31 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+         }
+     };
+ 
+-    /** Keep the recents cleanup frame aligned with the next popup's first frame. */
+-    private static void prepareMiniWindowHandoff(TransitionInfo info,
+-            WindowContainerToken taskToken, SurfaceControl taskSurface, Rect renderedBounds,
+-            SurfaceControl.Transaction cleanup) {
+-        if (taskToken == null || taskSurface == null || !taskSurface.isValid()
+-                || renderedBounds == null || renderedBounds.isEmpty() || cleanup == null) return;
++    private static boolean isMiniWindowHandoff(TransitionInfo info,
++            WindowContainerToken taskToken) {
++        if (taskToken == null) return false;
+         final TransitionInfo.Change change = info.getChange(taskToken);
+-        if (change == null || !change.hasFlags(TransitionInfo.FLAG_POP_UP_VIEW)
+-                || change.getTaskInfo() == null
+-                || !WindowConfiguration.isMiniExtWindowMode(
++        return change != null && change.hasFlags(TransitionInfo.FLAG_POP_UP_VIEW)
++                && change.getTaskInfo() != null
++                && WindowConfiguration.isMiniExtWindowMode(
+                         change.getTaskInfo().getWindowingMode())
+-                || change.getParent() != null
+-                || change.getStartDisplayId() != change.getEndDisplayId()) return;
+-        final Rect end = change.getEndAbsBounds();
+-        if (end.isEmpty()) return;
+-        final android.graphics.Point relative = change.getEndRelOffset();
+-        // Cleanup reparents the task from the recents leash to its WM parent.
+-        // The popup's next leash uses a transition-root offset instead. Resolve
+-        // the current parent's origin here rather than copying root coordinates.
+-        final int parentX = end.left - relative.x;
+-        final int parentY = end.top - relative.y;
+-        cleanup.setPosition(taskSurface, renderedBounds.left - parentX,
+-                        renderedBounds.top - parentY)
+-                .setMatrix(taskSurface, (float) renderedBounds.width() / end.width(), 0,
+-                        0, (float) renderedBounds.height() / end.height())
+-                .setWindowCrop(taskSurface, end.width(), end.height())
+-                .setAlpha(taskSurface, 1f)
+-                .show(taskSurface);
+-        // Do not apply/consume the incoming start transaction. Shell must still
+-        // prepare the popup (and any snapshot) before applying its first frame.
++                && change.getParent() == null
++                && change.getStartDisplayId() == change.getEndDisplayId();
++    }
++
++    private static void prependMiniWindowCleanup(SurfaceControl.Transaction start,
++            SurfaceControl.Transaction coreFinish, SurfaceControl.Transaction cleanup) {
++        if (start == null || coreFinish == null || cleanup == null) return;
++        // merge() transfers operations, leaving old finish transactions empty.
++        // Do not append old parenting after the new transition-root parenting.
++        try (SurfaceControl.Transaction ordered = new SurfaceControl.Transaction()) {
++            ordered.merge(coreFinish);
++            ordered.merge(cleanup);
++            ordered.merge(start);
++            start.merge(ordered);
++        }
++        // No apply() here. The incoming handler prepares live/snapshot geometry
++        // and applies start once. Normal recents and unrelated tasks are unchanged.
+     }
+ 
+     /** Utility class to track the state of a task as-seen by recents. */
+diff --git a/services/core/java/com/android/server/wm/DimmerWindow.java b/services/core/java/com/android/server/wm/DimmerWindow.java
+index 5b6531f16..1b1dfcdd2 100644
+--- a/services/core/java/com/android/server/wm/DimmerWindow.java
++++ b/services/core/java/com/android/server/wm/DimmerWindow.java
+@@ -48,6 +48,51 @@ class DimmerWindow {
+             new java.util.concurrent.atomic.AtomicReference<>();
+     private WindowManager mWindowManager;
+     private boolean mAdded;
++    // Pointer-dispatch thread only. Never pilfer a background app's touch stream.
++    private boolean mOutsideTapCandidate;
++    private float mOutsideDownX, mOutsideDownY;
++    private long mOutsideDownTime;
++    private List<Task> mOutsideDownTasks = List.of();
++
++    void onOutsidePointerEvent(MotionEvent event) {
++        final int action = event.getActionMasked();
++        if (action == MotionEvent.ACTION_DOWN) {
++            mOutsideTapCandidate = false;
++            mOutsideDownTasks = List.of();
++            if (event.getDisplayId() != android.view.Display.DEFAULT_DISPLAY
++                    || !event.isFromSource(android.view.InputDevice.SOURCE_TOUCHSCREEN)) return;
++            final List<Task> order = getControlOrder();
++            if (!outsideTapRegion(order).contains((int) event.getX(), (int) event.getY())) return;
++            mOutsideTapCandidate = true;
++            mOutsideDownX = event.getX(); mOutsideDownY = event.getY();
++            mOutsideDownTime = event.getDownTime();
++            mOutsideDownTasks = List.copyOf(order);
++            return;
++        }
++        if (!mOutsideTapCandidate) return;
++        final float slop = ViewConfiguration.get(mContext).getScaledTouchSlop();
++        if (event.getDownTime() != mOutsideDownTime || event.getPointerCount() != 1
++                || action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_POINTER_DOWN
++                || Math.hypot(event.getX()-mOutsideDownX, event.getY()-mOutsideDownY) > slop) {
++            mOutsideTapCandidate = false; mOutsideDownTasks = List.of();
++            return;
++        }
++        if (action != MotionEvent.ACTION_UP) return;
++        final List<Task> tasks = mOutsideDownTasks;
++        mOutsideTapCandidate = false; mOutsideDownTasks = List.of();
++        if (!PopUpSettingsConfig.getInstance().collapseOnOutsideTap()) return;
++        // Schedule after this input dispatch, and touch only tasks present on DOWN.
++        // A background icon may have started a new task by the time this executes.
++        mUiHandler.post(() -> {
++            for (Task task : tasks) {
++                synchronized (task.mWmService.mGlobalLock) {
++                    if (!mTasks.contains(task) || !task.isAttached()
++                            || !task.getWindowConfiguration().isMiniExtWindowMode()) continue;
++                    PopUpWindowController.getInstance().collapseMiniWindow(task);
++                }
++            }
++        });
++    }
+     // Published across the WM/UI threads. Rectangles are immutable after publication.
+     private volatile Task mDismissDragTask;
+     private volatile boolean mDismissHover;
+@@ -237,8 +282,6 @@ class DimmerWindow {
+ 
+     private class DimView extends View implements ViewTreeObserver.OnComputeInternalInsetsListener {
+         private MiniWindowEdgeBarHelper mTouchOwner;
+-        private boolean mOutsideGesture;
+-        private float mDownX, mDownY;
+         private final Paint mDismissPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+         @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+             super.onSizeChanged(w, h, oldw, oldh);
+@@ -253,7 +296,7 @@ class DimmerWindow {
+         }
+         @Override protected void onDetachedFromWindow() {
+             getViewTreeObserver().removeOnComputeInternalInsetsListener(this);
+-            mTouchOwner = null; mOutsideGesture = false;
++            mTouchOwner = null;
+             mControlFrameOwner.compareAndSet(this, null);
+             mDismissDragTask = null; mDismissHover = false;
+             super.onDetachedFromWindow();
+@@ -263,7 +306,6 @@ class DimmerWindow {
+             info.touchableRegion.setEmpty();
+             final List<Task> order = getControlOrder();
+             for (Task task : order) info.touchableRegion.op(visibleControls(task, order), Region.Op.UNION);
+-            info.touchableRegion.op(outsideTapRegion(order), Region.Op.UNION);
+             info.touchableRegion.op(0, 0, getWidth(), getHeight(), Region.Op.INTERSECT);
+         }
+         @Override protected void onVisibilityChanged(View changed, int visibility) {
+@@ -288,7 +330,7 @@ class DimmerWindow {
+                 final int index = order.indexOf(task);
+                 for (int i = index + 1; i < order.size(); i++) {
+                     final MiniWindowEdgeBarHelper higher = mControls.get(order.get(i));
+-                    if (higher != null) canvas.clipOutRect(higher.getWindowBounds());
++                    if (higher != null) canvas.clipOutRect(higher.getDrawWindowBounds());
+                 }
+                 helper.onDraw(canvas); canvas.restoreToCount(save);
+             }
+@@ -316,8 +358,6 @@ class DimmerWindow {
+         @Override public boolean onTouchEvent(MotionEvent event) {
+             if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                 mTouchOwner = null;
+-                mOutsideGesture = false;
+-                mDownX = event.getX(); mDownY = event.getY();
+                 final List<Task> order = getControlOrder();
+                 for (int i = order.size() - 1; i >= 0; i--) {
+                     final Task task = order.get(i);
+@@ -330,27 +370,6 @@ class DimmerWindow {
+                         return true;
+                     }
+                 }
+-                mOutsideGesture = outsideTapRegion(order).contains(
+-                        (int) event.getX(), (int) event.getY());
+-            }
+-            if (mOutsideGesture) {
+-                final int action = event.getActionMasked();
+-                if (action == MotionEvent.ACTION_UP) {
+-                    final float slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+-                    if (Math.hypot(event.getX()-mDownX, event.getY()-mDownY) <= slop
+-                            && PopUpSettingsConfig.getInstance().collapseOnOutsideTap()) {
+-                        PopUpWindowController.getInstance().collapseAllMiniWindows();
+-                    }
+-                }
+-                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+-                    mOutsideGesture = false;
+-                } else if (action == MotionEvent.ACTION_POINTER_DOWN
+-                        || Math.hypot(event.getX()-mDownX, event.getY()-mDownY)
+-                                > ViewConfiguration.get(getContext()).getScaledTouchSlop()) {
+-                    // Consume the rest of an accepted stream without treating a swipe as a tap.
+-                    mDownX = Float.POSITIVE_INFINITY;
+-                }
+-                return true;
+             }
+             if (mTouchOwner == null) return false;
+             mTouchOwner.onTouchEvent(event);
+diff --git a/services/core/java/com/android/server/wm/MiniWindowControlPolicy.java b/services/core/java/com/android/server/wm/MiniWindowControlPolicy.java
+index da45defcb..d355b0686 100644
+--- a/services/core/java/com/android/server/wm/MiniWindowControlPolicy.java
++++ b/services/core/java/com/android/server/wm/MiniWindowControlPolicy.java
+@@ -22,12 +22,12 @@ final class MiniWindowControlPolicy {
+         final float height = barHeight * controls;
+         final float gap = margin * controls;
+         final float nav = Math.max(32f * density, gap * 2f + height);
+-        // Worst case: a bottom corner and the centered nav touch target overlap.
+-        // Reserve exactly their stacked extents, not a fixed 72dp empty strip.
++        // The narrow-window bar shrinks horizontally around the corner target.
++        // Both occupy one row below the window, never two vertically stacked rows.
+         final float cornerOutset = Math.max(1f, height) / 2f + density;
+         final float cornerHit = Math.max(12f * density, Math.max(gap / 2f, height));
+         // One pixel covers float addition order and the final integer input region.
+-        return (float) Math.ceil(nav + cornerOutset + cornerHit + 4f * density) + 1f;
++        return (float) Math.ceil(Math.max(nav, cornerOutset + cornerHit) + 4f * density) + 1f;
+     }
+     static boolean insideDismissTarget(float x, float y, float cx, float cy,
+             float radius, float density) {
+@@ -43,11 +43,13 @@ final class MiniWindowControlPolicy {
+     }
+     static float compactScale(float base, int taskWidth, int taskHeight,
+             int displayWidth, int displayHeight) {
+-        if (taskWidth > taskHeight && taskHeight > 0 && displayWidth > 0
+-                && displayHeight > displayWidth) {
+-            // The general surface geometry will apply height/width afterwards.
+-            // Compensate here so the landscape preview keeps a readable height.
+-            return base * taskWidth / taskHeight;
++        if (taskWidth > 0 && taskHeight > 0 && displayWidth > 0 && displayHeight > 0
++                && ((taskWidth > taskHeight && displayWidth < displayHeight)
++                        || (taskWidth < taskHeight && displayWidth > displayHeight))) {
++            // General geometry fits the opposite orientation by short/long.
++            // Compensate in both directions so a portrait preview does not
++            // become a second, much smaller thumbnail in a landscape display.
++            return base * Math.max(taskWidth, taskHeight) / Math.min(taskWidth, taskHeight);
+         }
+         return base;
+     }
+diff --git a/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java b/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
+index 753b618ea..d499f444c 100644
+--- a/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
++++ b/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
+@@ -54,6 +54,8 @@ class MiniWindowEdgeBarHelper {
+     private final Point mStartCenterPos = new Point();
+     private final Rect mStartDisplayBounds = new Rect();
+     private Paint mPaint;
++    // UI-thread geometry snapshot; painting never needs WM hierarchy locks.
++    private boolean mPaintControls;
+     private volatile Task mTask;
+     private TaskWindowSurfaceInfo mTaskWindowSurfaceInfo;
+     private volatile View mView;
+@@ -144,21 +146,17 @@ class MiniWindowEdgeBarHelper {
+     }
+ 
+     void onDraw(Canvas canvas) {
+-        final Task task = mTask;
+-        if (task == null) return;
+-        synchronized (task.mWmService.mGlobalLock) {
+-            if (mTask == task && canManipulateTask() && !mBarBounds.isEmpty()) {
+-                mPaint.setAlpha(PopUpSettingsConfig.getInstance().getNavigationAlpha());
+-                canvas.drawRoundRect(mBarBounds, mBarRadius, mBarRadius, mPaint);
+-                mResizePaint.setAlpha(PopUpSettingsConfig.getInstance().getResizeAlpha());
+-                final float[] starts = {180f, 270f, 0f, 90f};
+-                if (!mTaskWindowSurfaceInfo.isMiniWindowCompact()) {
+-                    canvas.drawArc(mResizeArcBounds, starts[mResizeCorner], 90f, false, mResizePaint);
+-                }
+-            }
+-        }
++        if (mTask == null || !mListening || !mPaintControls || mBarBounds.isEmpty()) return;
++        mPaint.setAlpha(PopUpSettingsConfig.getInstance().getNavigationAlpha());
++        canvas.drawRoundRect(mBarBounds, mBarRadius, mBarRadius, mPaint);
++        mResizePaint.setAlpha(PopUpSettingsConfig.getInstance().getResizeAlpha());
++        final float[] starts = {180f, 270f, 0f, 90f};
++        canvas.drawArc(mResizeArcBounds, starts[mResizeCorner], 90f, false, mResizePaint);
+     }
+ 
++    // The shared view calls this only on the UI thread while painting.
++    Rect getDrawWindowBounds() { return new Rect(mRenderedBounds); }
++
+     boolean onScroll(MotionEvent e1, MotionEvent e2, float distanceX, float distanceY) {
+         return true;
+     }
+@@ -167,6 +165,7 @@ class MiniWindowEdgeBarHelper {
+         DimmerWindow.getInstance().endCompactDismissDrag(mTask, false);
+         mGestureGeneration++;
+         mGestureActive = false;
++        if (mTaskWindowSurfaceInfo != null) mTaskWindowSurfaceInfo.setMiniControlGestureActive(false);
+         mConsumeGesture = false;
+         mDragAxis = AXIS_NONE;
+         mExitTarget = EXIT_NONE;
+@@ -195,6 +194,7 @@ class MiniWindowEdgeBarHelper {
+             mConsumeGesture = true;
+             return;
+         }
++        mTaskWindowSurfaceInfo.cancelPendingDisplayPresentation();
+         final boolean compact = mTaskWindowSurfaceInfo.isMiniWindowCompact();
+         final boolean compactBody = compact && mRenderedBounds.contains(
+                 (int) event.getRawX(), (int) event.getRawY());
+@@ -207,6 +207,7 @@ class MiniWindowEdgeBarHelper {
+         mStartResizeCorner = mResizeCorner;
+         mStartWindowBounds.set(mRenderedBounds);
+         mGestureActive = mConsumeGesture = true;
++        mTaskWindowSurfaceInfo.setMiniControlGestureActive(true);
+         mStartX = event.getRawX();
+         mStartY = event.getRawY();
+         mStartScale = mTaskWindowSurfaceInfo.getWindowSurfaceScale();
+@@ -516,6 +517,7 @@ class MiniWindowEdgeBarHelper {
+             resetGestureState();
+             if (task == null) mListening = false;
+             mTask = task;
++            mPaintControls = false;
+             mTaskWindowSurfaceInfo = task == null ? null
+                     : task.mWindowContainerExt.getTaskWindowSurfaceInfo();
+             mBarBounds.setEmpty();
+@@ -527,12 +529,15 @@ class MiniWindowEdgeBarHelper {
+     }
+ 
+     private void updateBoundsOnDrag(float scale, Rect bounds, boolean isLandscape) {
++        mPaintControls = !mTaskWindowSurfaceInfo.isMiniWindowCompact();
+         final RectF previousBar = new RectF(mBarTouchBounds);
+         final RectF previousResize = new RectF(mResizeTouchBounds);
+         final Rect previousWindow = new Rect(mRenderedBounds);
+         final float density = getContext().getResources().getDisplayMetrics().density;
+-        final float controlScale = MiniWindowControlPolicy.controlScale(
+-                mTaskWindowSurfaceInfo.getWindowSurfaceRealScale(scale));
++        final int taskWidth = mTask.getBounds().width();
++        final float visualScale = taskWidth > 0 ? (float) bounds.width() / taskWidth
++                : mTaskWindowSurfaceInfo.getWindowSurfaceRealScale(scale);
++        final float controlScale = MiniWindowControlPolicy.controlScale(visualScale);
+         final float height = mBarHeight * controlScale;
+         final float margin = mBarMargin * controlScale;
+         final float width = Math.min(mBarWidth * controlScale, bounds.width() * .6f);
+@@ -549,7 +554,7 @@ class MiniWindowEdgeBarHelper {
+         mResizeCorner = PopUpSettingsConfig.getInstance().getResizeCorner();
+         final float halfStroke = Math.max(1f, height) / 2f;
+         // Match the actual scaled SurfaceControl corner; place the stroke outside it.
+-        final float surfaceScale = mTaskWindowSurfaceInfo.getWindowSurfaceRealScale(scale);
++        final float surfaceScale = visualScale;
+         final float corner = Math.min(Math.min(bounds.width(), bounds.height()) / 2f,
+                 mTaskWindowSurfaceInfo.getCornerRadius() * surfaceScale);
+         final float outset = halfStroke + getContext().getResources().getDisplayMetrics().density;
+@@ -568,13 +573,22 @@ class MiniWindowEdgeBarHelper {
+                 touchLeft + radius + hit, touchTop + radius + hit);
+         if (mTaskWindowSurfaceInfo != null && mTaskWindowSurfaceInfo.isMiniWindowCompact()) {
+             mResizeTouchBounds.setEmpty();
+-        }
+-        if (!mResizeTouchBounds.isEmpty() && RectF.intersects(mResizeTouchBounds, mBarTouchBounds)) {
+-            // On very small landscape windows, move the nav target below the corner
+-            // target. Painting and input move together, rather than masking the arc.
+-            final float dy = Math.max(0f, mResizeTouchBounds.bottom + 4f * density - mBarTouchBounds.top);
+-            mBarBounds.offset(0f, dy);
+-            mBarTouchBounds.offset(0f, dy);
++            mBarBounds.setEmpty();
++            mBarTouchBounds.setEmpty();
++        } else if (RectF.intersects(mResizeTouchBounds, mBarTouchBounds)) {
++            // Keep the painted bar attached to the window. Fit its horizontal
++            // target between the center and the corner instead of moving the
++            // entire bar down by a second row of touch targets.
++            final float center = bounds.exactCenterX();
++            final float side = MiniWindowControlPolicy.left(mResizeCorner)
++                    ? center - mResizeTouchBounds.right - 4f * density
++                    : mResizeTouchBounds.left - center - 4f * density;
++            final float half = Math.max(0f, Math.min(mBarTouchBounds.width() / 2f, side));
++            mBarTouchBounds.left = center - half;
++            mBarTouchBounds.right = center + half;
++            final float paintedHalf = Math.min(mBarBounds.width() / 2f, half);
++            mBarBounds.left = center - paintedHalf;
++            mBarBounds.right = center + paintedHalf;
+         }
+         if (mResizePaint != null) mResizePaint.setStrokeWidth(Math.max(1f, height));
+         if (mView != null && (!previousBar.equals(mBarTouchBounds)
+@@ -585,6 +599,7 @@ class MiniWindowEdgeBarHelper {
+ 
+     private void updateBounds() {
+         if (!mListening || !canManipulateTask()) {
++            mPaintControls = false;
+             mBarBounds.setEmpty();
+             mBarTouchBounds.setEmpty();
+             mRenderedBounds.setEmpty();
+diff --git a/services/core/java/com/android/server/wm/PopUpAnimationController.java b/services/core/java/com/android/server/wm/PopUpAnimationController.java
+index 64a301907..c2169999a 100644
+--- a/services/core/java/com/android/server/wm/PopUpAnimationController.java
++++ b/services/core/java/com/android/server/wm/PopUpAnimationController.java
+@@ -69,6 +69,19 @@ class PopUpAnimationController {
+     private volatile int mCurrentAnimY;
+     private volatile float mCurrentAnimScale;
+     private volatile boolean mHasAnimPosition;
++    // Immutable published frame, in display pixels. A task configuration may
++    // already have new dimensions while this animator still renders its old buffer.
++    private volatile Rect mCurrentAnimBounds;
++
++    Rect getCurrentAnimBounds() {
++        final Rect frame = mCurrentAnimBounds;
++        return mHasAnimPosition && frame != null ? new Rect(frame) : null;
++    }
++
++    private void publishAnimBounds(int x, int y, float scale, int width, int height) {
++        mCurrentAnimBounds = new Rect(x, y, x + Math.round(width*scale),
++                y + Math.round(height*scale));
++    }
+ 
+     private OnAnimationEndCallback mCallback;
+     private Choreographer mChoreographer;
+@@ -159,6 +172,7 @@ class PopUpAnimationController {
+                         .setCornerRadius(leash, cornerRadius)
+                         .show(leash);
+             }
++            publishAnimBounds(x, y, scale, boundWidth, boundHeight);
+             mCurrentAnimX = x;
+             mCurrentAnimY = y;
+             mCurrentAnimScale = scale;
+@@ -453,7 +467,9 @@ class PopUpAnimationController {
+         synchronized (mLock) {
+             mMiniPresentationAnimating = true;
+             mCurrentAnimX = from.left; mCurrentAnimY = from.top;
+-            mCurrentAnimScale = startScale; mHasAnimPosition = true;
++            mCurrentAnimScale = startScale;
++            publishAnimBounds(from.left, from.top, startScale, width, height);
++            mHasAnimPosition = true;
+             // Publish the pending generation before any old end callback can clear this state.
+             runAnimationCommand(() -> {
+                 final int generation = ++mResizeAnimationGeneration;
+@@ -468,6 +484,7 @@ class PopUpAnimationController {
+                         final int y = Math.round(from.top + (to.top - from.top) * progress);
+                         final float scale = startScale + (endScale - startScale) * progress;
+                         doWindowTransition(x, y, scale, width, height);
++                        publishAnimBounds(x, y, scale, width, height);
+                         mCurrentAnimX = x; mCurrentAnimY = y; mCurrentAnimScale = scale;
+                         mHasAnimPosition = true;
+                         DimmerWindow.getInstance().onResizeChanged();
+@@ -701,6 +718,7 @@ class PopUpAnimationController {
+ 
+     void clearAnimPosition() {
+         mHasAnimPosition = false;
++        mCurrentAnimBounds = null;
+     }
+ 
+     boolean isAnimating() {
+@@ -970,16 +988,21 @@ class PopUpAnimationController {
+         final Task task = mTask;
+         if (task == null) return;
+         final SurfaceControl leash = task.mSurfaceControl;
+-        if (leash != null && leash.isValid()) {
++        if (leash != null && leash.isValid() && mFrameTransaction != null && !mIsCancelling) {
+             final float cornerRadius = task.mWindowContainerExt.getTaskWindowSurfaceInfo().getCornerRadius();
+-            // Do not apply a task's BLAST sync transaction from an animator callback.
+-            try (SurfaceControl.Transaction transaction = mService.mTransactionFactory.get()) {
+-                transaction.setPosition(leash, x, y)
+-                        .setWindowCrop(leash, boundWidth, boundHeight)
+-                        .setScale(leash, scale, scale)
+-                        .setCornerRadius(leash, cornerRadius)
+-                        .show(leash).apply();
+-            }
++            // Private, generation-cancelled animation buffer; never a BLAST
++            // sync transaction. Submit at SF traversal with its actual vsync id,
++            // rather than an untagged immediate apply from each animator update.
++            mFrameTransaction.setPosition(leash, x, y)
++                    .setWindowCrop(leash, boundWidth, boundHeight)
++                    .setScale(leash, scale, scale)
++                    .setCornerRadius(leash, cornerRadius)
++                    .show(leash)
++                    .setFrameTimelineVsync(mChoreographer.getVsyncId());
++            publishAnimBounds(x, y, scale, boundWidth, boundHeight);
++            mCurrentAnimX = x; mCurrentAnimY = y; mCurrentAnimScale = scale;
++            mHasAnimPosition = true;
++            scheduleApplyTransaction();
+         }
+     }
+ 
+diff --git a/services/core/java/com/android/server/wm/PopUpWindowController.java b/services/core/java/com/android/server/wm/PopUpWindowController.java
+index e9dbf2f80..3a1030e1e 100644
+--- a/services/core/java/com/android/server/wm/PopUpWindowController.java
++++ b/services/core/java/com/android/server/wm/PopUpWindowController.java
+@@ -1615,6 +1615,7 @@ public class PopUpWindowController {
+ 
+     private void setupMiniWindowPointerListener() {
+         mMiniWindowPointerListener = event -> {
++            DimmerWindow.getInstance().onOutsidePointerEvent(event);
+             if (event.getActionMasked() != android.view.MotionEvent.ACTION_DOWN) return;
+             synchronized (mService.mGlobalLock) {
+                 if (!TopActivityRecorder.getInstance().hasMiniWindow()) return;
+diff --git a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+index 9277e09ac..644b24dcc 100644
+--- a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
++++ b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+@@ -64,6 +64,8 @@ class TaskWindowSurfaceInfo {
+ 
+     private float mWindowSurfaceScale;
+     private float mUserMiniWindowScale = Float.NaN;
++    private boolean mMiniControlGestureActive;
++    void setMiniControlGestureActive(boolean active) { mMiniControlGestureActive = active; }
+     private float mCompactRealScaleLimit = Float.NaN;
+     private int mDefaultMiniScalePercent = 100;
+     private int mMiniStaggerSlot = -1;
+@@ -95,6 +97,7 @@ class TaskWindowSurfaceInfo {
+         }
+     }
+     void requestMiniWindowPlacement() { mMiniPlacementPending = true; }
++    void cancelPendingDisplayPresentation() { mPendingDisplayPresentation = null; }
+ 
+     int getMiniStaggerSlot() { return mMiniStaggerSlot; }
+     void setMiniStaggerSlot(int slot) { mMiniStaggerSlot = slot; }
+@@ -122,6 +125,7 @@ class TaskWindowSurfaceInfo {
+             return Float.isFinite(mCompactRealScaleLimit) && factor > 0f
+                     ? Math.min(preferred, mCompactRealScaleLimit / factor) : preferred;
+         }
++        if (mMiniControlGestureActive) return mWindowSurfaceScale;
+         if (Float.isFinite(mUserMiniWindowScale)) return mUserMiniWindowScale;
+         final int rotation = mTask.mDisplayContent != null ? mTask.mDisplayContent.getRotation() : 0;
+         final Rect bounds = mTask.getBounds();
+@@ -160,13 +164,9 @@ class TaskWindowSurfaceInfo {
+     }
+ 
+     Rect getMiniWindowVisualBounds() {
+-        final int[] xy = new int[2];
+-        final float[] scale = new float[1];
+-        if (mPopUpAnimationController.isAnimating()
+-                && mPopUpAnimationController.getCurrentAnimPosition(xy, scale)) {
+-            final Rect bounds = mTask.getBounds();
+-            return new Rect(xy[0], xy[1], xy[0] + Math.round(bounds.width() * scale[0]),
+-                    xy[1] + Math.round(bounds.height() * scale[0]));
++        if (mPopUpAnimationController.isAnimating()) {
++            final Rect frame = mPopUpAnimationController.getCurrentAnimBounds();
++            if (frame != null && !frame.isEmpty()) return frame;
+         }
+         return getTaskWindowSurfaceBounds();
+     }
+@@ -499,8 +499,28 @@ class TaskWindowSurfaceInfo {
+     }
+ 
+     private final Rect mMiniDisplayBounds = new Rect();
++    private Rect mPendingDisplayPresentation;
++    private final Rect mLastMiniSurfaceBounds = new Rect();
++
++    // Called while building the transition finish transaction, under WM lock.
++    // Use parent coordinates after reparent, never the transition-root offset.
++    void restoreMiniWindowSurface(SurfaceControl.Transaction t, SurfaceControl surface) {
++        if (surface == null || !surface.isValid() || mTask.getParent() == null) return;
++        final Rect rendered = mPendingDisplayPresentation != null
++                ? new Rect(mPendingDisplayPresentation) : getTaskWindowSurfaceBounds();
++        final Rect bounds = mTask.getBounds();
++        if (rendered.isEmpty() || bounds.isEmpty()) return;
++        final Rect parent = mTask.getParent().getBounds();
++        t.setPosition(surface, rendered.left - parent.left, rendered.top - parent.top)
++                .setMatrix(surface, (float) rendered.width() / bounds.width(), 0, 0,
++                        (float) rendered.height() / bounds.height())
++                .setWindowCrop(surface, bounds.width(), bounds.height())
++                .setCornerRadius(surface, mCornerRadius);
++        invalidateSurfaceGeometry();
++    }
+ 
+     private int getMiniWindowFooterHeight(float scale) {
++        if (mMiniWindowCompact) return 0;
+         final android.content.res.Resources resources = mService.mContext.getResources();
+         final int margin = resources.getDimensionPixelSize(
+                 com.android.internal.R.dimen.mini_window_bar_margin);
+@@ -571,6 +591,8 @@ class TaskWindowSurfaceInfo {
+         final boolean isPrevMiniWindow = WindowConfiguration.isMiniExtWindowMode(preWindowMode);
+         final boolean isPrevPopUpWindow = WindowConfiguration.isPopUpWindowMode(preWindowMode);
+         if (isPrevMiniWindow && !isMiniWindow) {
++            mPendingDisplayPresentation = null;
++            mLastMiniSurfaceBounds.setEmpty();
+             mMiniWindowCompact = false;
+             mMiniStaggerSlot = -1;
+             mMiniPlacementPending = false;
+@@ -693,7 +715,19 @@ class TaskWindowSurfaceInfo {
+         mTask.mDisplayContent.getBounds(display);
+         if (display.isEmpty()) return;
+         final Point center = getWindowCenterPosition();
+-        if (!mMiniDisplayBounds.isEmpty() && !mMiniDisplayBounds.equals(display)) {
++        final boolean displayChanged = !mMiniDisplayBounds.isEmpty()
++                && !mMiniDisplayBounds.equals(display);
++        if (displayChanged && !mLastMiniSurfaceBounds.isEmpty()) {
++            // Preserve the last displayed rectangle, not a fresh calculation
++            // using the already changed task bounds. The first settled frame
++            // starts the relocation; config/rotation's second callback cannot
++            // remap or restart it because constrain stores the new display.
++            final Rect frame = mPopUpAnimationController.isAnimating()
++                    ? mPopUpAnimationController.getCurrentAnimBounds() : null;
++            mPendingDisplayPresentation = frame != null && !frame.isEmpty()
++                    ? frame : new Rect(mLastMiniSurfaceBounds);
++        }
++        if (displayChanged) {
+             center.x = display.left + Math.round((float)
+                     (center.x - mMiniDisplayBounds.left) / mMiniDisplayBounds.width()
+                     * display.width());
+@@ -702,6 +736,24 @@ class TaskWindowSurfaceInfo {
+                     * display.height());
+         }
+         constrainMiniWindowGeometry(getPreferredMiniWindowScale(), center);
++        if (mPendingDisplayPresentation != null) {
++            final Rect from = mPendingDisplayPresentation;
++            final Rect target = getTaskWindowSurfaceBounds();
++            if (from.isEmpty() || target.isEmpty()) {
++                mPendingDisplayPresentation = null;
++            } else {
++                // Keep the old physical size, fitting only if it cannot fit the
++                // new display. This is a start pose, not the stored user size.
++                final float fit = Math.min(1f, Math.min((float) display.width()/from.width(),
++                        (float) display.height()/from.height()));
++                final int width = Math.max(1, Math.round(from.width()*fit));
++                final int height = Math.max(1, Math.round(from.height()*fit));
++                final int left = Math.max(display.left, Math.min(display.right-width, from.left));
++                final int top = Math.max(display.top, Math.min(display.bottom-height, from.top));
++                from.set(left, top, left+width, top+height);
++                if (from.equals(target)) mPendingDisplayPresentation = null;
++            }
++        }
+     }
+ 
+     void onRotationChanged() {
+@@ -836,6 +888,24 @@ class TaskWindowSurfaceInfo {
+             mLastSurfaceScale = -1.0f;
+             mLastSurfaceControl = null;
+         }
++        if (winConfig.isMiniExtWindowMode() && !hasAnimationLeash
++                && !isWindowPositioningLocked() && !mIsDragging
++                && mPendingDisplayPresentation != null) {
++            final Rect from = mPendingDisplayPresentation;
++            mPendingDisplayPresentation = null;
++            final Rect taskBounds = mTask.getBounds();
++            if (!taskBounds.isEmpty()) {
++                final float fromScale = (float) from.width() / taskBounds.width();
++                // Cover the handoff frame in the same traversal that queues the
++                // animation. No target-size frame is exposed before its start.
++                t.setPosition(mTask.mSurfaceControl, from.left, from.top)
++                        .setScale(mTask.mSurfaceControl, fromScale, fromScale)
++                        .setWindowCrop(mTask.mSurfaceControl, taskBounds.width(), taskBounds.height());
++                animateMiniWindowPresentation(from, fromScale);
++                invalidateSurfaceGeometry();
++                return;
++            }
++        }
+         if (winConfig.isPopUpWindowMode() && !hasAnimationLeash &&
+                 !isWindowPositioningLocked() && !mIsDragging && !isPinned) {
+             final Rect displayBound = new Rect();
+@@ -867,6 +937,9 @@ class TaskWindowSurfaceInfo {
+                 mLastSurfaceScale = realScale;
+                 mLastSurfaceWidth = bound.width(); mLastSurfaceHeight = bound.height();
+                 mLastSurfaceCornerRadius = mCornerRadius;
++                mLastMiniSurfaceBounds.set(pos.x, pos.y,
++                        pos.x + Math.round(bound.width()*realScale),
++                        pos.y + Math.round(bound.height()*realScale));
+             }
+         }
+         if (isPinned && !hasAnimationLeash && !isWindowPositioningLocked() && !mIsDragging
+diff --git a/services/core/java/com/android/server/wm/Transition.java b/services/core/java/com/android/server/wm/Transition.java
+index e9f45864f..57b058c04 100644
+--- a/services/core/java/com/android/server/wm/Transition.java
++++ b/services/core/java/com/android/server/wm/Transition.java
+@@ -1227,6 +1227,16 @@ class Transition implements BLASTSyncEngine.TransactionReadyListener {
+                     || (mTargets.get(i).mFlags & ChangeInfo.FLAG_CHANGE_CONFIG_AT_END) == 0) {
+                 resetSurfaceTransform(t, target, targetLeash);
+             }
++            final Task miniTask = target.asTask();
++            if (miniTask != null && miniTask.isRootTask()
++                    && miniTask.getWindowConfiguration().isMiniExtWindowMode()
++                    && !PopUpWindowController.getInstance().isPopUpTaskExiting(miniTask)) {
++                // MINI is WM's persistent presentation, not a transient animation
++                // transform. Identity here exposes one fullscreen frame before
++                // the next traversal restores the small window.
++                miniTask.mWindowContainerExt.getTaskWindowSurfaceInfo()
++                        .restoreMiniWindowSurface(t, targetLeash);
++            }
+         }
+         // Remove screenshot layers if necessary
+         if (mContainerFreezer != null) {
+diff --git a/services/core/java/com/android/server/wm/TransitionInfoExt.java b/services/core/java/com/android/server/wm/TransitionInfoExt.java
+index a496d0cb3..527f99265 100644
+--- a/services/core/java/com/android/server/wm/TransitionInfoExt.java
++++ b/services/core/java/com/android/server/wm/TransitionInfoExt.java
+@@ -84,6 +84,9 @@ public class TransitionInfoExt {
+         if (gestureStart != null && !gestureStart.isEmpty()) {
+             mPopUpViewInfo.mStartPos.set(gestureStart.left, gestureStart.top);
+             mPopUpViewInfo.mStartScale = 1f;
++            // This starts from an already rounded recents card, not from the
++            // square fullscreen surface captured before the gesture.
++            mPopUpViewInfo.mStartCornerRadius = info.getMiniWindowCornerRadius();
+             mPopUpViewInfo.mStartDragBounds.set(0, 0, gestureStart.width(), gestureStart.height());
+         }
+         if (DEBUG_POP_UP) {

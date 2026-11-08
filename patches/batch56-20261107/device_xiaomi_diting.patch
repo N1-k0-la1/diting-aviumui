@@ -1,0 +1,10 @@
+diff --git a/overlay/Frameworks/res/values/config.xml b/overlay/Frameworks/res/values/config.xml
+index cf0cec3..8b18f52 100644
+--- a/overlay/Frameworks/res/values/config.xml
++++ b/overlay/Frameworks/res/values/config.xml
+@@ -312,4 +312,5 @@
+     <string-array name="config_edgeToEdgeCompatibilityOverrides" translatable="false">
+         <item>com.youku.phone:926</item>
+     </string-array>
++    <bool name="config_enableVolumeStepCustomization">true</bool>
+ </resources>

@@ -1,0 +1,22 @@
+diff --git a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+index 23c5ee8..17b3557 100644
+--- a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
++++ b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+@@ -17,6 +17,7 @@ package com.android.quickstep;
+ 
+ import static android.app.WindowConfiguration.ACTIVITY_TYPE_HOME;
+ import static android.app.WindowConfiguration.WINDOWING_MODE_FREEFORM;
++import static android.app.WindowConfiguration.WINDOWING_MODE_MINI_WINDOW_EXT;
+ import static android.view.Surface.ROTATION_0;
+ import static android.view.Surface.ROTATION_270;
+ import static android.view.Surface.ROTATION_90;
+@@ -3295,7 +3296,8 @@ public abstract class AbsSwipeUpHandler<
+         }
+ 
+         final ActivityOptions options = ActivityOptions.makeBasic();
+-        options.setLaunchWindowingMode(101); 
++        // Match the sidebar entry: 101 is the legacy single corner window.
++        options.setLaunchWindowingMode(WINDOWING_MODE_MINI_WINDOW_EXT);
+ 
+         try {
+             ActivityTaskManager.getService().startActivityFromRecents(taskId, options.toBundle());

@@ -1,0 +1,112 @@
+diff --git a/services/core/java/com/android/server/wm/MiniWindowBufferSnapshot.java b/services/core/java/com/android/server/wm/MiniWindowBufferSnapshot.java
+index 42033d0ee..300e1b150 100644
+--- a/services/core/java/com/android/server/wm/MiniWindowBufferSnapshot.java
++++ b/services/core/java/com/android/server/wm/MiniWindowBufferSnapshot.java
+@@ -48,6 +48,8 @@ final class MiniWindowBufferSnapshot {
+         final WindowState main = mTask.getTopVisibleAppMainWindow();
+         // A cold launch has no old app buffer. Do not promote its splash/theme
+         // background over the first real application frame.
++        if (main != null
++                && main.mAttrs.type != WindowManager.LayoutParams.TYPE_BASE_APPLICATION) return;
+         if (main == null || !main.isDrawn()) return;
+         bounds.offsetTo(0, 0);
+         HardwareBuffer buffer = null;
+@@ -56,6 +58,7 @@ final class MiniWindowBufferSnapshot {
+                     .setChildrenOnly(true).setSourceCrop(bounds)
+                     .setFrameScale(Math.min(1f, Math.max(.1f, scale)))
+                     .setExcludeLayers(exclude.toArray(new SurfaceControl[0]))
++                    .setPreserveDisplayColors(true)
+                     .setSecureContentPolicy(ScreenCaptureParams.SECURE_CONTENT_POLICY_THROW_EXCEPTION)
+                     .setProtectedContentPolicy(ScreenCaptureParams.PROTECTED_CONTENT_POLICY_THROW_EXCEPTION)
+                     .build();
+@@ -106,6 +109,12 @@ final class MiniWindowBufferSnapshot {
+                 .setWindowCrop(mSurface, mWidth, mHeight);
+     }
+ 
++    // Called under the WM lock only after WindowState rejects obsolete buffers.
++    // The caller supplies the live buffer's transaction, not a separate traversal.
++    void onCurrentBufferDrawn(SurfaceControl.Transaction t) {
++        release(t);
++    }
++
+     void prepare(SurfaceControl.Transaction t, boolean presentationOwned) {
+         if (mSurface == null) return;
+         if (!mTask.isAttached() || !mTask.isVisibleRequested()
+diff --git a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+index 45965b438..eab6f5aba 100644
+--- a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
++++ b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+@@ -528,6 +528,12 @@ class TaskWindowSurfaceInfo {
+         mMiniBufferSnapshot.capture(getWindowSurfaceRealScale(), mTask.getSyncTransaction());
+     }
+ 
++    void onMiniWindowBufferDrawn(WindowState window, SurfaceControl.Transaction t) {
++        if (mMiniBufferSnapshot != null && window == mTask.getTopVisibleAppMainWindow()) {
++            mMiniBufferSnapshot.onCurrentBufferDrawn(t);
++        }
++    }
++
+     private void releaseMiniBufferSnapshot(SurfaceControl.Transaction t) {
+         if (mMiniBufferSnapshot != null) mMiniBufferSnapshot.release(t);
+     }
+@@ -595,11 +601,19 @@ class TaskWindowSurfaceInfo {
+                 .getInsetsStateController().getRawInsetsState();
+         // Immersive games hide system bars: don't reserve their hypothetical
+         // visible height. The physical cutout remains protected in either mode.
+-        movement.inset(android.graphics.Insets.max(
++        final android.graphics.Insets bars = android.graphics.Insets.max(
+                 insets.calculateInsets(movement, null,
+                         android.view.WindowInsets.Type.systemBars(), false),
+                 insets.calculateInsets(movement, null,
+-                        android.view.WindowInsets.Type.displayCutout(), true)));
++                        android.view.WindowInsets.Type.displayCutout(), true));
++        // Gesture navigation may publish a zero-height navigationBars source
++        // while its input host and non-excludable bottom gestures still intercept
++        // touches. Keep the whole mini footer above that real bottom reservation.
++        // Do not reserve side/back or top/shade gesture bands as window margins.
++        final android.graphics.Insets gestures = insets.calculateInsets(movement, null,
++                android.view.WindowInsets.Type.mandatorySystemGestures(), false);
++        movement.inset(android.graphics.Insets.of(bars.left, bars.top, bars.right,
++                Math.max(bars.bottom, gestures.bottom)));
+         final int margin = Math.round(4f * mService.mContext.getResources()
+                 .getDisplayMetrics().density);
+         movement.inset(margin, margin);
+diff --git a/services/core/java/com/android/server/wm/WindowState.java b/services/core/java/com/android/server/wm/WindowState.java
+index f8edaf606..98a994bc4 100644
+--- a/services/core/java/com/android/server/wm/WindowState.java
++++ b/services/core/java/com/android/server/wm/WindowState.java
+@@ -5893,6 +5893,10 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
+             }
+         }
+ 
++        // A mini's old-buffer bridge must leave with the actual current app
++        // buffer. Releasing in an unrelated traversal or after the entire Shell
++        // animation produces a visible pop; a dropped/older draw must not release it.
++        retireMiniBufferSnapshot(postDrawTransaction, syncSeqId, syncStillPending);
+         final boolean hasSyncHandlers = executeDrawHandlers(postDrawTransaction, syncSeqId);
+ 
+         boolean skipLayout = false;
+@@ -5928,6 +5932,23 @@ class WindowState extends WindowContainer<WindowState> implements WindowManagerP
+         return !skipLayout && (hasSyncHandlers || layoutNeeded);
+     }
+ 
++    private void retireMiniBufferSnapshot(SurfaceControl.Transaction bufferTransaction,
++            int syncSeqId, boolean syncStillPending) {
++        if (mAttrs.type != TYPE_BASE_APPLICATION || bufferTransaction == null
++                || syncSeqId < mSyncSeqId
++                || (mWmService.mAlwaysSeqId ? syncSeqId < mBufferSeqId : syncStillPending)) {
++            return;
++        }
++        final Task leafTask = getTask();
++        // The bridge is captured by root-task configuration changes, including
++        // when an embedded activity's window belongs to a nested leaf task.
++        final Task task = leafTask != null ? leafTask.getRootTask() : null;
++        if (task != null && task.getWindowConfiguration().isMiniExtWindowMode()) {
++            task.mWindowContainerExt.getTaskWindowSurfaceInfo()
++                    .onMiniWindowBufferDrawn(this, bufferTransaction);
++        }
++    }
++
+     void immediatelyNotifyBlastSync() {
+         // We could be more subtle with Integer.MAX_VALUE and track a seqId in the timeout.
+         finishDrawing(null, Integer.MAX_VALUE);

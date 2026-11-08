@@ -1,0 +1,45 @@
+diff --git a/src/com/android/launcher3/model/tasks/AddWorkspaceItemsTask.java b/src/com/android/launcher3/model/tasks/AddWorkspaceItemsTask.java
+index 7f522ea..447d02e 100644
+--- a/src/com/android/launcher3/model/tasks/AddWorkspaceItemsTask.java
++++ b/src/com/android/launcher3/model/tasks/AddWorkspaceItemsTask.java
+@@ -224,21 +224,25 @@ public class AddWorkspaceItemsTask implements ModelUpdateTask {
+             // Skip items with null intents
+             return true;
+         }
++        // Nested-intent collection is transport bookkeeping, not shortcut identity.
++        // Normalize comparison copies only; never remove launch-time security state.
++        final Intent comparisonIntent = new Intent(intent);
++        comparisonIntent.removeExtendedFlags(Intent.EXTENDED_FLAG_NESTED_INTENT_KEYS_COLLECTED);
+         if (intent.getComponent() != null) {
+             // If component is not null, an intent with null package will produce
+             // the same result and should also be a match.
+             compPkgName = intent.getComponent().getPackageName();
+             if (intent.getPackage() != null) {
+-                intentWithPkg = intent.toUri(0);
+-                intentWithoutPkg = new Intent(intent).setPackage(null).toUri(0);
++                intentWithPkg = comparisonIntent.toUri(0);
++                intentWithoutPkg = new Intent(comparisonIntent).setPackage(null).toUri(0);
+             } else {
+-                intentWithPkg = new Intent(intent).setPackage(compPkgName).toUri(0);
+-                intentWithoutPkg = intent.toUri(0);
++                intentWithPkg = new Intent(comparisonIntent).setPackage(compPkgName).toUri(0);
++                intentWithoutPkg = comparisonIntent.toUri(0);
+             }
+         } else {
+             compPkgName = null;
+-            intentWithPkg = intent.toUri(0);
+-            intentWithoutPkg = intent.toUri(0);
++            intentWithPkg = comparisonIntent.toUri(0);
++            intentWithoutPkg = comparisonIntent.toUri(0);
+         }
+ 
+         boolean isLauncherAppTarget = PackageManagerHelper.isLauncherAppTarget(intent);
+@@ -248,6 +252,8 @@ public class AddWorkspaceItemsTask implements ModelUpdateTask {
+                     WorkspaceItemInfo info = (WorkspaceItemInfo) item;
+                     if (item.getIntent() != null && info.user.equals(user)) {
+                         Intent copyIntent = new Intent(item.getIntent());
++                        copyIntent.removeExtendedFlags(
++                                Intent.EXTENDED_FLAG_NESTED_INTENT_KEYS_COLLECTED);
+                         copyIntent.setSourceBounds(intent.getSourceBounds());
+                         String s = copyIntent.toUri(0);
+                         if (intentWithPkg.equals(s) || intentWithoutPkg.equals(s)) {

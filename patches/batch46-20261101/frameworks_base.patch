@@ -1,0 +1,236 @@
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationRunner.java b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationRunner.java
+index 2cc1fa92a..68af4e2d3 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationRunner.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationRunner.java
+@@ -101,6 +101,7 @@ class PopUpViewTransitionAnimationRunner {
+                     com.android.wm.shell.shared.TransitionUtil.getRootFor(change, info).getOffset();
+             final PopUpViewTransitionAnimationAdapter live = new PopUpViewTransitionAnimationAdapter(
+                     mode == TRANSIT_TO_BACK ? mAnimationSpec.createFadeOutAnimation(change)
++                            : mode == TRANSIT_OPEN ? mAnimationSpec.createOpeningAnimation(change)
+                             : mAnimationSpec.createAnimation(change), change);
+             live.setRootOffset(offset);
+             adapters.add(live);
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationSpec.java b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationSpec.java
+index 8e18d5a6d..9ee0ec8ea 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationSpec.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationSpec.java
+@@ -162,6 +162,14 @@ class PopUpViewTransitionAnimationSpec {
+         return set;
+     }
+ 
++    Animation createOpeningAnimation(TransitionInfo.Change change) {
++        final AnimationSet animation = (AnimationSet) createAnimation(change);
++        final AlphaAnimation fade = new AlphaAnimation(0f, 1f);
++        fade.setDuration((long) (180L * mTransitionAnimationScaleSetting));
++        animation.addAnimation(fade);
++        return animation;
++    }
++
+     Animation createAnimation(TransitionInfo.Change change) {
+         final long duration = (long) (ANIMATION_DURATION_MODE_CHANGING * mTransitionAnimationScaleSetting);
+         final AnimationSet animationSet = new AnimationSet(false);
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionHandler.java b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionHandler.java
+index 4a92b86b6..fb8ba3e7e 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionHandler.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionHandler.java
+@@ -6,7 +6,10 @@
+ package com.android.wm.shell.popupview;
+ 
+ import static android.view.WindowManager.TRANSIT_CHANGE;
++import static android.view.WindowManager.TRANSIT_OPEN;
++import static android.view.WindowManager.TRANSIT_TO_FRONT;
+ import static com.android.wm.shell.transition.Transitions.TRANSIT_END_RECENTS_TRANSITION;
++
+ import static android.window.TransitionInfo.FLAG_POP_UP_VIEW;
+ 
+ import static org.rising.DebugConstants.DEBUG_POP_UP;
+@@ -50,21 +53,25 @@ public class PopUpViewTransitionHandler implements Transitions.TransitionHandler
+     @Override
+     public boolean startAnimation(IBinder binder, TransitionInfo info, SurfaceControl.Transaction startT,
+             SurfaceControl.Transaction endT, Transitions.TransitionFinishCallback callback) {
+-        if (info.getType() == TRANSIT_CHANGE
+-                || info.getType() == TRANSIT_END_RECENTS_TRANSITION) {
+-            boolean hasPopUpView = false;
+-            for (TransitionInfo.Change change : info.getChanges()) {
+-                if ((change.getFlags() & FLAG_POP_UP_VIEW) != 0) {
+-                    hasPopUpView = true;
+-                }
++        // Leave wake/keyguard and unrelated transition protocols to their owners.
++        if (info.getType() != TRANSIT_CHANGE
++                && info.getType() != TRANSIT_END_RECENTS_TRANSITION
++                && info.getType() != TRANSIT_OPEN && info.getType() != TRANSIT_TO_FRONT) {
++            return false;
++        }
++        // Ownership follows explicit popup geometry, including cold OPEN transitions.
++        boolean hasPopUpView = false;
++        for (TransitionInfo.Change change : info.getChanges()) {
++            if ((change.getFlags() & FLAG_POP_UP_VIEW) != 0) {
++                hasPopUpView = true;
+             }
+-            if (hasPopUpView) {
+-                if (DEBUG_POP_UP) {
+-                    Slog.d(TAG, "handled, transition=" + binder + ", info=" + info);
+-                }
+-                startMixedAnimation(binder, info, startT, endT, callback);
+-                return true;
++        }
++        if (hasPopUpView) {
++            if (DEBUG_POP_UP) {
++                Slog.d(TAG, "handled, transition=" + binder + ", info=" + info);
+             }
++            startMixedAnimation(binder, info, startT, endT, callback);
++            return true;
+         }
+         return false;
+     }
+@@ -97,7 +104,7 @@ public class PopUpViewTransitionHandler implements Transitions.TransitionHandler
+             Transitions.TransitionFinishCallback callback) {
+         // Like DefaultMixedHandler.subCopy, share surfaces without taking ownership of
+         // their lifetime. Transitions releases the original TransitionInfo exactly once.
+-        final TransitionInfo other = new TransitionInfo(TRANSIT_CHANGE, info.getFlags());
++        final TransitionInfo other = new TransitionInfo(info.getType(), info.getFlags());
+         other.setTrack(info.getTrack()); other.setDebugId(info.getDebugId());
+         for (int i = 0; i < info.getRootCount(); i++) other.addRoot(info.getRoot(i));
+         for (TransitionInfo.Change change : info.getChanges()) {
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/transition/DefaultTransitionHandler.java b/libs/WindowManager/Shell/src/com/android/wm/shell/transition/DefaultTransitionHandler.java
+index 3fa883b60..a159a5ab0 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/transition/DefaultTransitionHandler.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/transition/DefaultTransitionHandler.java
+@@ -346,19 +346,6 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
+             finishCallback.onTransitionFinished(null /* wct */);
+             return true;
+         }
+-        // Skip animation for mini window mode (WINDOWING_MODE_PINNED_WINDOW_EXT = 102)
+-        for (int i = info.getChanges().size() - 1; i >= 0; --i) {
+-            final TransitionInfo.Change change = info.getChanges().get(i);
+-            if (change.getTaskInfo() != null
+-                    && change.getTaskInfo().getWindowingMode() ==
+-                        102) {
+-                ProtoLog.v(ShellProtoLogGroup.WM_SHELL_TRANSITIONS,
+-                        "Skipping animation for mini window mode (winMode=102)");
+-                startTransaction.apply();
+-                finishCallback.onTransitionFinished(null /* wct */);
+-                return true;
+-            }
+-        }
+         // Early check if the transition doesn't warrant an animation.
+         if (isAnimationsDisabledForAnyDisplay(info) || TransitionUtil.isAllNoAnimation(info)
+                 || TransitionUtil.isAllOrderOnly(info)
+@@ -420,6 +407,11 @@ public class DefaultTransitionHandler implements Transitions.TransitionHandler {
+                 continue;
+             }
+             final boolean isTask = change.getTaskInfo() != null;
++            // Popup tasks with geometry belong to PopUpViewTransitionHandler. If an
++            // unowned legacy MINI task remains, skip only it, never a display rotation
++            // or unrelated task sharing the same transaction.
++            if (isTask && android.app.WindowConfiguration.isMiniExtWindowMode(
++                    change.getTaskInfo().getWindowingMode())) continue;
+             final boolean isFreeform = isTask && change.getTaskInfo().isFreeform();
+             final int mode = change.getMode();
+             boolean isSeamlessDisplayChange = false;
+diff --git a/services/core/java/com/android/server/wm/MiniWindowControlPolicy.java b/services/core/java/com/android/server/wm/MiniWindowControlPolicy.java
+index 3be4ceeb7..eaa983a8e 100644
+--- a/services/core/java/com/android/server/wm/MiniWindowControlPolicy.java
++++ b/services/core/java/com/android/server/wm/MiniWindowControlPolicy.java
+@@ -7,6 +7,13 @@ package com.android.server.wm;
+ /** Screen-space resize arithmetic; independent of app configuration and task bounds. */
+ final class MiniWindowControlPolicy {
+     private MiniWindowControlPolicy() {}
++    // A bottom control must remain usable even when little travel remains to the edge.
++    static float exitDragThreshold(float slop, float density, float displayExtent,
++            float availableTravel) {
++        final float desired = Math.max(slop * 3f, Math.min(48f * density,
++                displayExtent * .12f));
++        return Math.max(slop, Math.min(desired, Math.max(0f, availableTravel) * .6f));
++    }
+     static boolean left(int corner) { return corner == 0 || corner == 3; }
+     static boolean top(int corner) { return corner == 0 || corner == 1; }
+     static float resizeScale(float start, int width, int height, float dx, float dy, int corner) {
+diff --git a/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java b/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
+index 33daceb0d..e5f32da91 100644
+--- a/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
++++ b/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
+@@ -32,7 +32,6 @@ class MiniWindowEdgeBarHelper {
+     private static final int EXIT_FULL = 2;
+     private static final float MIN_SCALE = 0.35f;
+     private static final float MAX_SCALE = 1.3f;
+-    private static final float EXIT_DRAG_FRACTION = 0.12f;
+ 
+     private final RectF mBarBounds = new RectF();
+     private final RectF mBarTouchBounds = new RectF();
+@@ -63,6 +62,8 @@ class MiniWindowEdgeBarHelper {
+     private float mStartY;
+     private float mStartScale;
+     private float mDragExtent;
++    private float mUpExitThreshold;
++    private float mDownExitThreshold;
+     private float mDragSlop;
+     private int mBarHeight;
+     private int mBarMargin;
+@@ -197,6 +198,15 @@ class MiniWindowEdgeBarHelper {
+         mStartCenterPos.set(mTaskWindowSurfaceInfo.getWindowCenterPosition());
+         mTask.mDisplayContent.getBounds(mStartDisplayBounds);
+         mDragExtent = mStartDisplayBounds.height();
++        final Rect travel = new Rect(mStartDisplayBounds);
++        travel.inset(mTask.mDisplayContent.getInsetsStateController().getRawInsetsState()
++                .calculateInsets(travel, null, android.view.WindowInsets.Type.systemBars()
++                        | android.view.WindowInsets.Type.displayCutout(), true));
++        final float density = getContext().getResources().getDisplayMetrics().density;
++        mUpExitThreshold = MiniWindowControlPolicy.exitDragThreshold(
++                mDragSlop, density, mDragExtent, mStartY - travel.top);
++        mDownExitThreshold = MiniWindowControlPolicy.exitDragThreshold(
++                mDragSlop, density, mDragExtent, travel.bottom - mStartY);
+     }
+ 
+     private void handleActionMove(MotionEvent event) {
+@@ -261,10 +271,8 @@ class MiniWindowEdgeBarHelper {
+         if (mDragExtent <= 0f) return;
+         final float scale = Math.max(MIN_SCALE,
+                 Math.min(MAX_SCALE, mStartScale + dy / mDragExtent * 1.2f));
+-        final float threshold = Math.max(mDragSlop * 3f,
+-                mDragExtent * EXIT_DRAG_FRACTION);
+-        final int target = dy <= -threshold ? EXIT_PINNED
+-                : dy >= threshold ? EXIT_FULL : EXIT_NONE;
++        final int target = dy <= -mUpExitThreshold ? EXIT_PINNED
++                : dy >= mDownExitThreshold ? EXIT_FULL : EXIT_NONE;
+         if (target != mExitTarget) {
+             mExitTarget = target;
+             if (target != EXIT_NONE) PopUpWindowController.getInstance().triggerVibrate();
+diff --git a/services/core/java/com/android/server/wm/PopUpWindowController.java b/services/core/java/com/android/server/wm/PopUpWindowController.java
+index e5713b093..f60791283 100644
+--- a/services/core/java/com/android/server/wm/PopUpWindowController.java
++++ b/services/core/java/com/android/server/wm/PopUpWindowController.java
+@@ -20,6 +20,7 @@ import static android.window.TransitionInfo.FLAG_EXIT_POP_UP_VIEW_BY_DRAG;
+ import static android.window.TransitionInfo.FLAG_EXIT_POP_UP_VIEW_DISPLAY_ROTATION;
+ import static android.window.TransitionInfo.FLAG_LAUNCH_POP_UP_VIEW_FROM_RECENTS;
+ import static android.window.TransitionInfo.FLAG_SCHEDULE_POP_UP_VIEW;
++import static android.window.TransitionInfo.FLAG_POP_UP_VIEW;
+ 
+ import static com.android.server.wm.Transition.ChangeInfo.FLAG_CHANGE_SHOULD_SKIP_TRANSITIONS;
+ 
+@@ -1250,6 +1251,25 @@ public class PopUpWindowController {
+     }
+ 
+     void calculateTransitionInfo(ArrayList<ChangeInfo> sortedTargets, TransitionInfo out) {
++        for (ChangeInfo target : sortedTargets) {
++            final Task task = target.mContainer.asTask();
++            if (task == null || !task.getWindowConfiguration().isMiniExtWindowMode()
++                    || !task.isVisibleRequested()
++                    || isPopUpTaskExiting(task)) continue;
++            final Change change = out.getChange(task.mRemoteToken.toWindowContainerToken());
++            if (change == null || change.hasFlags(FLAG_POP_UP_VIEW)) continue;
++            final TaskWindowSurfaceInfo surface = task.mWindowContainerExt.getTaskWindowSurfaceInfo();
++            if (surface == null) continue;
++            final Rect rendered = surface.getTaskWindowSurfaceBounds();
++            final Rect logical = change.getEndAbsBounds();
++            if (rendered.isEmpty() || logical.isEmpty()) continue;
++            final Point position = new Point(rendered.left, rendered.top);
++            final float scale = surface.getWindowSurfaceRealScale();
++            change.setPopUpViewInfo(position, new Point(position), scale, scale,
++                    surface.getCornerRadius(), surface.getCornerRadius(), new Rect(logical),
++                    new Rect(logical), new Rect(0, 0, logical.width(), logical.height()));
++            change.setFlags(change.getFlags() | FLAG_SCHEDULE_POP_UP_VIEW);
++        }
+         boolean rotated = false;
+         for (int i = 0; i < sortedTargets.size(); i++) {
+             final ChangeInfo info = sortedTargets.get(i);

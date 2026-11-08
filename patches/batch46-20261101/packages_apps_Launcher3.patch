@@ -1,0 +1,14 @@
+diff --git a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+index 76a42d8..7e854fc 100644
+--- a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
++++ b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+@@ -2405,6 +2405,9 @@ public abstract class AbsSwipeUpHandler<
+         final Rect miniStartBounds = new Rect(mPendingAviumFloatStartBounds);
+         mPendingAviumFloatStartBounds.setEmpty();
+         if (mRecentsAnimationController != null) {
++            // The final target rejects home even if the drag previously predicted it.
++            // Serialize this correction before the mini handoff and recents finish.
++            mRecentsAnimationController.setWillFinishToHome(false);
+             Runnable miniFallback = miniTaskId > 0
+                     ? () -> launchAviumFloatWindow(miniTaskId) : null;
+             if (miniTaskId > 0 && !miniStartBounds.isEmpty()) {

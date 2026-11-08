@@ -1,0 +1,376 @@
+diff --git a/core/java/android/app/ActivityOptions.java b/core/java/android/app/ActivityOptions.java
+index c8601a139..29d16495d 100644
+--- a/core/java/android/app/ActivityOptions.java
++++ b/core/java/android/app/ActivityOptions.java
+@@ -340,6 +340,7 @@ public class ActivityOptions extends ComponentOptions {
+      * @hide
+      */
+     private static final String KEY_LAUNCH_WINDOWING_MODE = "android.activity.windowingMode";
++    private static final String KEY_LAUNCH_MINI_WINDOW_COMPACT = "android.activity.miniWindowCompact";
+ 
+     /**
+      * The activity type the activity should be launched as.
+@@ -592,6 +593,7 @@ public class ActivityOptions extends ComponentOptions {
+     private IBinder mLaunchTaskFragmentToken;
+     @WindowConfiguration.WindowingMode
+     private int mLaunchWindowingMode = WINDOWING_MODE_UNDEFINED;
++    private boolean mLaunchMiniWindowCompact;
+     @WindowConfiguration.ActivityType
+     private int mLaunchActivityType = ACTIVITY_TYPE_UNDEFINED;
+     private int mLaunchTaskId = -1;
+@@ -1432,6 +1434,7 @@ public class ActivityOptions extends ComponentOptions {
+         mLaunchRootTask = opts.getParcelable(KEY_LAUNCH_ROOT_TASK_TOKEN, android.window.WindowContainerToken.class);
+         mLaunchTaskFragmentToken = opts.getBinder(KEY_LAUNCH_TASK_FRAGMENT_TOKEN);
+         mLaunchWindowingMode = opts.getInt(KEY_LAUNCH_WINDOWING_MODE, WINDOWING_MODE_UNDEFINED);
++        mLaunchMiniWindowCompact = opts.getBoolean(KEY_LAUNCH_MINI_WINDOW_COMPACT, false);
+         mLaunchActivityType = opts.getInt(KEY_LAUNCH_ACTIVITY_TYPE, ACTIVITY_TYPE_UNDEFINED);
+         mLaunchTaskId = opts.getInt(KEY_LAUNCH_TASK_ID, -1);
+         mPendingIntentLaunchFlags = opts.getInt(KEY_PENDING_INTENT_LAUNCH_FLAGS, 0);
+@@ -1881,6 +1884,16 @@ public class ActivityOptions extends ComponentOptions {
+         return mLaunchWindowingMode;
+     }
+ 
++    /** @hide Initial presentation of a mini task; does not create a singleton pinned task. */
++    public void setLaunchMiniWindowCompact(boolean compact) {
++        mLaunchMiniWindowCompact = compact;
++    }
++
++    /** @hide */
++    public boolean isLaunchMiniWindowCompact() {
++        return mLaunchMiniWindowCompact;
++    }
++
+     /**
+      * Sets the windowing mode the activity should launch into.
+      * @hide
+@@ -2610,6 +2623,10 @@ public class ActivityOptions extends ComponentOptions {
+         if (mLaunchWindowingMode != WINDOWING_MODE_UNDEFINED) {
+             b.putInt(KEY_LAUNCH_WINDOWING_MODE, mLaunchWindowingMode);
+         }
++        if (mLaunchMiniWindowCompact
++                || WindowConfiguration.isMiniExtWindowMode(mLaunchWindowingMode)) {
++            b.putBoolean(KEY_LAUNCH_MINI_WINDOW_COMPACT, mLaunchMiniWindowCompact);
++        }
+         if (mLaunchActivityType != ACTIVITY_TYPE_UNDEFINED) {
+             b.putInt(KEY_LAUNCH_ACTIVITY_TYPE, mLaunchActivityType);
+         }
+diff --git a/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java b/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
+index e4c60bded..546c6a779 100644
+--- a/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
++++ b/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
+@@ -3005,6 +3005,10 @@ public class ActivityTaskSupervisor implements RecentTasks.Callbacks {
+                 }
+ 
+ 
++                // anyTaskForId may already restore/apply the requested mini mode.
++                // Establish its initial presentation before continuing the deferred layout.
++                PopUpWindowController.getInstance().configureMiniWindowLaunch(task, activityOptions);
++
+                 if (task.getRootTask() != null
+                         && task.getRootTask().getWindowingMode() == WINDOWING_MODE_MULTI_WINDOW) {
+                     // Don't move home forward if task is in multi window mode
+diff --git a/services/core/java/com/android/server/wm/DimmerWindow.java b/services/core/java/com/android/server/wm/DimmerWindow.java
+index c58edfb5f..9d56e2595 100644
+--- a/services/core/java/com/android/server/wm/DimmerWindow.java
++++ b/services/core/java/com/android/server/wm/DimmerWindow.java
+@@ -99,7 +99,10 @@ class DimmerWindow {
+             params.format = PixelFormat.TRANSLUCENT;
+             params.flags = LayoutParams.FLAG_NOT_FOCUSABLE | LayoutParams.FLAG_NOT_TOUCH_MODAL
+                     | LayoutParams.FLAG_FULLSCREEN | LayoutParams.FLAG_LAYOUT_IN_SCREEN;
+-            params.privateFlags = LayoutParams.SYSTEM_FLAG_SHOW_FOR_ALL_USERS;
++            // This is a system-owned control layer. Its transparent full-screen frame
++            // must not cause InputDispatcher to reject touches outside the handles.
++            params.privateFlags = LayoutParams.SYSTEM_FLAG_SHOW_FOR_ALL_USERS
++                    | LayoutParams.PRIVATE_FLAG_TRUSTED_OVERLAY;
+             params.layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+             params.setFitInsetsTypes(0);
+             params.gravity = Gravity.LEFT | Gravity.TOP;
+diff --git a/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java b/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
+index 77461f126..3374cc112 100644
+--- a/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
++++ b/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
+@@ -44,6 +44,7 @@ class MiniWindowEdgeBarHelper {
+     private int mResizeCorner;
+     private int mStartResizeCorner;
+     private boolean mCornerResized;
++    private boolean mCompactGesture;
+ 
+     private final Point mStartCenterPos = new Point();
+     private final Rect mStartDisplayBounds = new Rect();
+@@ -132,7 +133,9 @@ class MiniWindowEdgeBarHelper {
+                 canvas.drawRoundRect(mBarBounds, mBarRadius, mBarRadius, mPaint);
+                 mResizePaint.setAlpha(PopUpSettingsConfig.getInstance().getResizeAlpha());
+                 final float[] starts = {180f, 270f, 0f, 90f};
+-                canvas.drawArc(mResizeArcBounds, starts[mResizeCorner], 90f, false, mResizePaint);
++                if (!mTaskWindowSurfaceInfo.isMiniWindowCompact()) {
++                    canvas.drawArc(mResizeArcBounds, starts[mResizeCorner], 90f, false, mResizePaint);
++                }
+             }
+         }
+     }
+@@ -148,6 +151,7 @@ class MiniWindowEdgeBarHelper {
+         mDragAxis = AXIS_NONE;
+         mExitTarget = EXIT_NONE;
+         mCornerResized = false;
++        mCompactGesture = false;
+     }
+ 
+     private boolean canManipulateTask() {
+@@ -164,9 +168,15 @@ class MiniWindowEdgeBarHelper {
+ 
+     private void handleActionDown(MotionEvent event) {
+         cancelGesture();
+-        final boolean corner = containsTouch(mResizeTouchBounds, event.getRawX(), event.getRawY());
+-        if (!mListening || mView == null || !canManipulateTask()
+-                || (!corner && !containsTouch(mBarTouchBounds, event.getRawX(), event.getRawY()))) return;
++        if (!mListening || mView == null || !canManipulateTask()) return;
++        final boolean compact = mTaskWindowSurfaceInfo.isMiniWindowCompact();
++        final boolean compactBody = compact && mRenderedBounds.contains(
++                (int) event.getRawX(), (int) event.getRawY());
++        final boolean corner = !compact
++                && containsTouch(mResizeTouchBounds, event.getRawX(), event.getRawY());
++        if (!compactBody && !corner
++                && !containsTouch(mBarTouchBounds, event.getRawX(), event.getRawY())) return;
++        mCompactGesture = compact;
+         if (corner) mDragAxis = AXIS_CORNER;
+         mStartResizeCorner = mResizeCorner;
+         mStartWindowBounds.set(mRenderedBounds);
+@@ -198,6 +208,14 @@ class MiniWindowEdgeBarHelper {
+         }
+         final float dx = event.getRawX() - mStartX;
+         final float dy = event.getRawY() - mStartY;
++        if (mCompactGesture) {
++            if (mDragAxis == AXIS_NONE
++                    && Math.max(Math.abs(dx), Math.abs(dy)) <= mDragSlop) return;
++            mDragAxis = AXIS_MOVE;
++            applyWindowGeometry(mStartScale, new Point(
++                    mStartCenterPos.x + Math.round(dx), mStartCenterPos.y + Math.round(dy)));
++            return;
++        }
+         if (mDragAxis == AXIS_CORNER) {
+             if (Math.max(Math.abs(dx), Math.abs(dy)) <= mDragSlop && !mCornerResized) return;
+             mCornerResized = true;
+@@ -287,11 +305,15 @@ class MiniWindowEdgeBarHelper {
+             case MotionEvent.ACTION_UP:
+                 if (!mConsumeGesture) return false;
+                 handleActionMove(event);
++                final boolean compactTap = mGestureActive && mCompactGesture && mDragAxis == AXIS_NONE;
+                 final boolean resized = mGestureActive && mDragAxis == AXIS_RESIZE;
+                 final int target = mExitTarget;
+                 final boolean cornerResized = mGestureActive && mDragAxis == AXIS_CORNER && mCornerResized;
+                 // Invalidate queued drag frames before the final mode/bounds update.
+                 resetGestureState();
++                if (compactTap && canManipulateTask()) {
++                    PopUpWindowController.getInstance().expandCompactMiniWindow(mTask);
++                }
+                 if (cornerResized && canManipulateTask()) {
+                     mTaskWindowSurfaceInfo.rememberUserMiniWindowScale();
+                 }
+@@ -427,6 +449,9 @@ class MiniWindowEdgeBarHelper {
+         final float y = MiniWindowControlPolicy.top(mResizeCorner) ? bounds.top : bounds.bottom;
+         final float hit = Math.max(margin * 2f, height * 4f);
+         mResizeTouchBounds.set(x - hit, y - hit, x + hit, y + hit);
++        if (mTaskWindowSurfaceInfo != null && mTaskWindowSurfaceInfo.isMiniWindowCompact()) {
++            mResizeTouchBounds.setEmpty();
++        }
+         if (mResizePaint != null) mResizePaint.setStrokeWidth(Math.max(1f, height));
+         if (mView != null) mView.requestLayout();
+     }
+@@ -458,6 +483,10 @@ class MiniWindowEdgeBarHelper {
+         if (task == null) return;
+         synchronized (task.mWmService.mGlobalLock) {
+             if (!mListening || !canManipulateTask()) return;
++            // A compact tap belongs to the system control, not to e.g. a camera shutter.
++            if (mTaskWindowSurfaceInfo.isMiniWindowCompact()) {
++                result.op(mRenderedBounds, Region.Op.UNION);
++            }
+             for (RectF box : new RectF[] {mBarTouchBounds, mResizeTouchBounds}) {
+                 if (!box.isEmpty()) result.op((int) Math.floor(box.left), (int) Math.floor(box.top),
+                         (int) Math.ceil(box.right), (int) Math.ceil(box.bottom), Region.Op.UNION);
+diff --git a/services/core/java/com/android/server/wm/PopUpWindowController.java b/services/core/java/com/android/server/wm/PopUpWindowController.java
+index c9744e19f..310b1b463 100644
+--- a/services/core/java/com/android/server/wm/PopUpWindowController.java
++++ b/services/core/java/com/android/server/wm/PopUpWindowController.java
+@@ -632,6 +632,67 @@ public class PopUpWindowController {
+         }
+     }
+ 
++    // Called by startActivityFromRecents inside the existing deferred WM layout.
++    void configureMiniWindowLaunch(Task task, ActivityOptions options) {
++        synchronized (mAtmService.mGlobalLock) {
++            if (task == null || options == null
++                    || !WindowConfiguration.isMiniExtWindowMode(options.getLaunchWindowingMode())) return;
++            final Task root = task.getRootTask();
++            final TaskWindowSurfaceInfo info = root != null
++                    ? root.mWindowContainerExt.getTaskWindowSurfaceInfo() : null;
++            if (info == null) return;
++            if (root.getWindowConfiguration().isMiniExtWindowMode()) {
++                if (options.isLaunchMiniWindowCompact()) collapseMiniWindow(root);
++                else expandCompactMiniWindow(root);
++            } else {
++                // The normal mode-change path will fit this presentation after restoration.
++                info.setMiniWindowCompact(options.isLaunchMiniWindowCompact());
++            }
++        }
++    }
++
++    void collapseMiniWindow(Task task) {
++        synchronized (mAtmService.mGlobalLock) {
++            final Task root = task != null ? task.getRootTask() : null;
++            if (root == null || !root.isAttached()
++                    || !root.getWindowConfiguration().isMiniExtWindowMode()
++                    || isPopUpTaskExiting(root)) return;
++            final TaskWindowSurfaceInfo info = root.mWindowContainerExt.getTaskWindowSurfaceInfo();
++            if (info == null || info.isMiniWindowCompact()) return;
++            info.cancelPopUpViewAnimation();
++            info.setMiniWindowCompact(true);
++            info.constrainMiniWindowGeometry(info.getPreferredMiniWindowScale(),
++                    info.getWindowCenterPosition());
++            info.requestMiniWindowPlacement();
++            info.invalidateSurfaceGeometry();
++            activatePopUpTask(root);
++            mService.scheduleAnimationLocked();
++        }
++    }
++
++    void expandCompactMiniWindow(Task task) {
++        synchronized (mAtmService.mGlobalLock) {
++            final Task root = task != null ? task.getRootTask() : null;
++            if (root == null || !root.isAttached() || root.mDisplayContent == null
++                    || !root.getWindowConfiguration().isMiniExtWindowMode()
++                    || isPopUpTaskExiting(root)) return;
++            final TaskWindowSurfaceInfo info = root.mWindowContainerExt.getTaskWindowSurfaceInfo();
++            if (info == null || !info.isMiniWindowCompact()) return;
++            final Rect display = new Rect();
++            root.mDisplayContent.getBounds(display);
++            if (display.isEmpty()) return;
++            info.cancelPopUpViewAnimation();
++            info.setMiniWindowCompact(false);
++            info.consumeMiniPlacementRequest();
++            // Explicit expansion is centered; merely focusing an expanded window never relocates it.
++            info.constrainMiniWindowGeometry(info.getPreferredMiniWindowScale(),
++                    new Point(display.centerX(), display.centerY()));
++            info.invalidateSurfaceGeometry();
++            activatePopUpTask(root);
++            mService.scheduleAnimationLocked();
++        }
++    }
++
+     void activateMiniWindowFromTouch(Task task) {
+         synchronized (mAtmService.mGlobalLock) {
+             if (task == null || !task.isAttached()
+@@ -683,11 +744,24 @@ public class PopUpWindowController {
+     }
+ 
+     void enterPinnedWindowingMode(Task task) {
+-        enterPinnedWindowingModeInternal(task, false);
++        synchronized (mAtmService.mGlobalLock) {
++            final Task root = task != null ? task.getRootTask() : null;
++            if (root != null && root.getWindowConfiguration().isMiniExtWindowMode()) {
++                collapseMiniWindow(root);
++            } else {
++                enterPinnedWindowingModeInternal(task, false);
++            }
++        }
+     }
+ 
+     void enterPinnedWindowingModeFromDimmer(Task rootTask) {
+-        enterPinnedWindowingModeInternal(rootTask, true);
++        synchronized (mAtmService.mGlobalLock) {
++            if (rootTask != null && rootTask.getWindowConfiguration().isMiniExtWindowMode()) {
++                collapseMiniWindow(rootTask);
++            } else {
++                enterPinnedWindowingModeInternal(rootTask, true);
++            }
++        }
+     }
+ 
+     private void enterPinnedWindowingModeInternal(Task taskOrRootTask, boolean isFromDimmer) {
+@@ -1383,11 +1457,16 @@ public class PopUpWindowController {
+             final Rect startBounds = new Rect();
+             rootTask.getBounds(startBounds);
+             rootTask.mWindowContainerExt.getFreezerExt().transitionFreeze(startBounds, surfaceInfo);
+-            // Preserve the pinned center; the mode-change handler fits the expanded window
+-            // inside the current display without changing its side.
++            // Legacy corner tasks also expand centrally, matching compact mini tasks.
+             surfaceInfo.resetWindowBoundaryGap();
+ 
+             rootTask.setWindowingMode(WINDOWING_MODE_MINI_WINDOW_EXT);
++            if (rootTask.mDisplayContent != null) {
++                final Rect display = new Rect();
++                rootTask.mDisplayContent.getBounds(display);
++                surfaceInfo.constrainMiniWindowGeometry(surfaceInfo.getPreferredMiniWindowScale(),
++                        new Point(display.centerX(), display.centerY()));
++            }
+             mAtmService.setFocusedTask(rootTask.mTaskId);
+             TopActivityRecorder.getInstance().removePinnedWindowTask(rootTask);
+             activatePopUpTask(rootTask);
+diff --git a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+index 273b2c514..2189758b7 100644
+--- a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
++++ b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+@@ -67,6 +67,12 @@ class TaskWindowSurfaceInfo {
+     private int mDefaultMiniScalePercent = 100;
+     private int mMiniStaggerSlot = -1;
+     private boolean mMiniPlacementPending;
++    // Compact and expanded presentations share one independently registered mini task.
++    private volatile boolean mMiniWindowCompact;
++
++    boolean isMiniWindowCompact() { return mMiniWindowCompact; }
++    void setMiniWindowCompact(boolean compact) { mMiniWindowCompact = compact; }
++    void requestMiniWindowPlacement() { mMiniPlacementPending = true; }
+ 
+     int getMiniStaggerSlot() { return mMiniStaggerSlot; }
+     void setMiniStaggerSlot(int slot) { mMiniStaggerSlot = slot; }
+@@ -77,6 +83,10 @@ class TaskWindowSurfaceInfo {
+     }
+ 
+     float getPreferredMiniWindowScale() {
++        if (mMiniWindowCompact) {
++            return WindowResizingAlgorithm.getDefaultPinnedWindowScale(
++                    mTask.getConfiguration().orientation, true);
++        }
+         if (Float.isFinite(mUserMiniWindowScale)) return mUserMiniWindowScale;
+         final int rotation = mTask.mDisplayContent != null ? mTask.mDisplayContent.getRotation() : 0;
+         return WindowResizingAlgorithm.getDefaultMiniWindowScale(
+@@ -85,7 +95,7 @@ class TaskWindowSurfaceInfo {
+     }
+ 
+     void rememberUserMiniWindowScale() {
+-        mUserMiniWindowScale = getWindowSurfaceScale();
++        if (!mMiniWindowCompact) mUserMiniWindowScale = getWindowSurfaceScale();
+     }
+ 
+     void placeNewMiniWindow(int ordinal) {
+@@ -107,10 +117,13 @@ class TaskWindowSurfaceInfo {
+             bounds.bottom += info.getMiniWindowFooterHeight(info.getWindowSurfaceScale());
+             occupied.add(bounds);
+         }
+-        if (occupied.isEmpty()) return;
++        if (occupied.isEmpty() && !mMiniWindowCompact) return;
+         // Only a newly opened window is placed. Existing user positions/scales stay intact.
+         final Point preferred = getWindowCenterPosition();
+-        if (ordinal > 0) {
++        if (mMiniWindowCompact) {
++            preferred.set(movement.right - (rendered.width() + 1) / 2,
++                    movement.top + (rendered.height() + 1) / 2);
++        } else if (ordinal > 0) {
+             final boolean left = (ordinal & 1) != 0;
+             preferred.set(movement.left + Math.round(movement.width() * (left ? .25f : .75f)),
+                     movement.top + Math.round(movement.height() * (left ? .42f : .58f)));
+@@ -188,6 +201,7 @@ class TaskWindowSurfaceInfo {
+         mDefaultMiniScalePercent = other.mDefaultMiniScalePercent;
+         mMiniStaggerSlot = other.mMiniStaggerSlot;
+         mMiniPlacementPending = other.mMiniPlacementPending;
++        mMiniWindowCompact = other.mMiniWindowCompact;
+         mWindowSurfaceScaleFactor = other.getWindowSurfaceScaleFactor();
+         mWindowBoundaryGap = other.getWindowBoundaryGap();
+ 
+@@ -444,6 +458,7 @@ class TaskWindowSurfaceInfo {
+         final boolean isPrevMiniWindow = WindowConfiguration.isMiniExtWindowMode(preWindowMode);
+         final boolean isPrevPopUpWindow = WindowConfiguration.isPopUpWindowMode(preWindowMode);
+         if (isPrevMiniWindow && !isMiniWindow) {
++            mMiniWindowCompact = false;
+             mMiniStaggerSlot = -1;
+             mMiniPlacementPending = false;
+             TopActivityRecorder.getInstance().removeMiniWindowTask(mTask);

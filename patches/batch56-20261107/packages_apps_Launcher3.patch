@@ -1,0 +1,185 @@
+diff --git a/quickstep/src/com/android/launcher3/QuickstepTransitionManager.java b/quickstep/src/com/android/launcher3/QuickstepTransitionManager.java
+index 3f0d35c..52a4c17 100644
+--- a/quickstep/src/com/android/launcher3/QuickstepTransitionManager.java
++++ b/quickstep/src/com/android/launcher3/QuickstepTransitionManager.java
+@@ -307,12 +307,53 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
+     private final Interpolator mOpeningXInterpolator;
+     private final Interpolator mOpeningInterpolator;
+ 
++    private volatile List<ActivityManager.RunningTaskInfo> mMiniLaunchTasks = List.of();
++    private boolean mMiniTaskRefreshPending;
++    private int mMiniTaskRefreshGeneration;
++    private boolean mMiniTaskCacheDestroyed;
++    private final com.android.systemui.shared.system.TaskStackChangeListener mMiniTaskListener =
++            new com.android.systemui.shared.system.TaskStackChangeListener() {
++                @Override public void onTaskStackChanged() { refreshMiniLaunchTasks(); }
++                @Override public void onTaskMovedToFront(ActivityManager.RunningTaskInfo task) {
++                    refreshMiniLaunchTasks();
++                }
++                @Override public void onTaskRemoved(int taskId) { refreshMiniLaunchTasks(); }
++            };
++
++    private void refreshMiniLaunchTasks() {
++        if (mMiniTaskCacheDestroyed) return;
++        final int generation = ++mMiniTaskRefreshGeneration;
++        if (mMiniTaskRefreshPending) return;
++        mMiniTaskRefreshPending = true;
++        final int displayId = mLauncher.getDisplayId();
++        com.android.launcher3.util.Executors.UI_HELPER_EXECUTOR.execute(() -> {
++            List<ActivityManager.RunningTaskInfo> snapshot;
++            try {
++                snapshot = List.copyOf(ActivityTaskManager.getInstance().getTasks(
++                        16, false, false, displayId));
++            } catch (RuntimeException failure) {
++                Log.w(TAG, "Unable to refresh mini launch tasks", failure);
++                snapshot = List.of();
++            }
++            final List<ActivityManager.RunningTaskInfo> result = snapshot;
++            mHandler.post(() -> {
++                mMiniTaskRefreshPending = false;
++                if (mMiniTaskCacheDestroyed) return;
++                mMiniLaunchTasks = result;
++                if (generation != mMiniTaskRefreshGeneration) refreshMiniLaunchTasks();
++            });
++        });
++    }
++
+     private final SystemUiProxy mSystemUiProxy;
+ 
+     public QuickstepTransitionManager(QuickstepLauncher launcher) {
+         mLauncher = launcher;
+         mDragLayer = mLauncher.getDragLayer();
+         mHandler = new Handler(Looper.getMainLooper());
++        com.android.systemui.shared.system.TaskStackChangeListeners.getInstance()
++                .registerTaskStackListener(mMiniTaskListener);
++        refreshMiniLaunchTasks();
+         mDeviceProfile = mLauncher.getDeviceProfile();
+         mBackAnimationController = new LauncherBackAnimationController(mLauncher, this);
+ 
+@@ -381,25 +422,12 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
+                 || !Intent.ACTION_MAIN.equals(intent.getAction())
+                 || !intent.hasCategory(Intent.CATEGORY_LAUNCHER)) return false;
+         final String targetPackage = component.getPackageName();
+-        try {
+-            // Visible tasks are returned before inactive history. One query at icon
+-            // launch time, never on animation frames; don't use the desktop-only cache.
+-            final List<ActivityManager.RunningTaskInfo> tasks = TraceHelper.allowIpcs(
+-                    "miniIconLaunchTasks", () -> ActivityTaskManager.getInstance().getTasks(
+-                            16, false, false, mLauncher.getDisplayId()));
+-            for (ActivityManager.RunningTaskInfo task : tasks) {
+-                if (task.userId == item.user.getIdentifier() && task.isVisible
+-                        && task.displayId == mLauncher.getDisplayId()
+-                        && WindowConfiguration.isMiniExtWindowMode(task.getWindowingMode())
+-                        && ((task.baseActivity != null
+-                                && targetPackage.equals(task.baseActivity.getPackageName()))
+-                            || (task.topActivity != null
+-                                && targetPackage.equals(task.topActivity.getPackageName())))) {
+-                    return true;
+-                }
+-            }
+-        } catch (RuntimeException e) {
+-            Log.w(TAG, "Unable to inspect mini launch; retaining normal launch animation", e);
++        for (ActivityManager.RunningTaskInfo task : mMiniLaunchTasks) {
++            if (task.userId == item.user.getIdentifier()
++                    && task.displayId == mLauncher.getDisplayId()
++                    && WindowConfiguration.isMiniExtWindowMode(task.getWindowingMode())
++                    && task.baseActivity != null
++                    && targetPackage.equals(task.baseActivity.getPackageName())) return true;
+         }
+         return false;
+     }
+@@ -1536,6 +1564,11 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
+     }
+ 
+     public void onActivityDestroyed() {
++        mMiniTaskCacheDestroyed = true;
++        ++mMiniTaskRefreshGeneration;
++        mMiniLaunchTasks = List.of();
++        com.android.systemui.shared.system.TaskStackChangeListeners.getInstance()
++                .unregisterTaskStackListener(mMiniTaskListener);
+         cancelAppLaunchDepthAnimation();
+         unregisterRemoteAnimations();
+         unregisterRemoteTransitions();
+diff --git a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+index 0a304b6..15f8997 100644
+--- a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
++++ b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+@@ -1254,6 +1254,7 @@ public abstract class AbsSwipeUpHandler<
+      */
+     @UiThread
+     public void onGestureCancelled() {
++        clearAviumMiniHandoffWait();
+         updateDisplacement(0);
+         mStateCallback.setStateOnUiThread(STATE_GESTURE_COMPLETED);
+         handleNormalGestureEnd(
+@@ -2416,13 +2417,25 @@ public abstract class AbsSwipeUpHandler<
+             final RemoteAnimationTargets.ReleaseCheck releaseCheck = mRemoteTargetHandles[0]
+                     .getTransformParams().getSyncTransactionReleaseCheck();
+             if (releaseCheck != null) {
+-                releaseCheck.addOnSafeToReleaseCallback(() -> {
+-                    if (!mCanceled && mRecentsAnimationController == controller
+-                            && mPendingAviumFloatTaskId == taskId) {
+-                        mAviumMiniHandoffReady = true;
+-                        finishRejectHome();
++                final int generation = ++mAviumMiniHandoffGeneration;
++                final Runnable ready = () -> {
++                    if (generation != mAviumMiniHandoffGeneration || mAviumMiniHandoffReady
++                            || mCanceled || mRecentsAnimationController != controller
++                            || mPendingAviumFloatTaskId != taskId) return;
++                    if (mAviumMiniHandoffTimeout != null) {
++                        MAIN_EXECUTOR.getHandler().removeCallbacks(mAviumMiniHandoffTimeout);
++                        mAviumMiniHandoffTimeout = null;
+                     }
+-                });
++                    mAviumMiniHandoffReady = true;
++                    finishRejectHome();
++                };
++                mAviumMiniHandoffTimeout = () -> {
++                    if (generation != mAviumMiniHandoffGeneration || mAviumMiniHandoffReady) return;
++                    Log.w("AviumLauncher", "Mini handoff frame fence timed out; continuing finish");
++                    ready.run();
++                };
++                MAIN_EXECUTOR.getHandler().postDelayed(mAviumMiniHandoffTimeout, 120);
++                releaseCheck.addOnSafeToReleaseCallback(ready);
+                 return;
+             }
+             mAviumMiniHandoffReady = true;
+@@ -2505,6 +2518,7 @@ public abstract class AbsSwipeUpHandler<
+      * handler (in case of quick switch).
+      */
+     private void cancelCurrentAnimation() {
++        clearAviumMiniHandoffWait();
+         ActiveGestureProtoLogProxy.logAbsSwipeUpHandlerCancelCurrentAnimation();
+         mCanceled = true;
+         mCurrentShift.cancelAnimation();
+@@ -2524,6 +2538,7 @@ public abstract class AbsSwipeUpHandler<
+         }
+         mInputConsumerProxy.unregisterOnTouchDownCallback();
+         endRunningWindowAnim(false /* cancel */);
++        clearAviumMiniHandoffWait();
+ 
+         if (mGestureEndCallback != null) {
+             mGestureEndCallback.run();
+@@ -3312,8 +3327,22 @@ public abstract class AbsSwipeUpHandler<
+         AbsSwipeUpHandler<?, ?, ?> newHandler(GestureState gestureState, long touchTimeMs);
+     }
+ 
++    private void clearAviumMiniHandoffWait() {
++        ++mAviumMiniHandoffGeneration;
++        if (mAviumMiniHandoffTimeout != null) {
++            MAIN_EXECUTOR.getHandler().removeCallbacks(mAviumMiniHandoffTimeout);
++            mAviumMiniHandoffTimeout = null;
++        }
++        mAviumMiniHandoffStarted = false;
++        mAviumMiniHandoffReady = false;
++        mPendingAviumFloatTaskId = -1;
++        mPendingAviumFloatStartBounds.setEmpty();
++    }
++
+     private boolean mAviumMiniHandoffStarted;
+     private boolean mAviumMiniHandoffReady;
++    private int mAviumMiniHandoffGeneration;
++    private Runnable mAviumMiniHandoffTimeout;
+     private int mPendingAviumFloatTaskId = -1;
+     private final Rect mPendingAviumFloatStartBounds = new Rect();
+ 

@@ -1,0 +1,203 @@
+diff --git a/android/app/src/com/android/bluetooth/avrcp/AvrcpVolumeManager.java b/android/app/src/com/android/bluetooth/avrcp/AvrcpVolumeManager.java
+index e64694c..70360a5 100644
+--- a/android/app/src/com/android/bluetooth/avrcp/AvrcpVolumeManager.java
++++ b/android/app/src/com/android/bluetooth/avrcp/AvrcpVolumeManager.java
+@@ -59,6 +59,7 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
+ 
+     // All volumes are stored at system volume values, not AVRCP values
+     private static final String VOLUME_MAP = "bluetooth_volume_map";
++    private static final String STORED_MAX = "avium_volume_map_max";
+     private static final String VOLUME_CHANGE_LOG_TITLE = "BTAudio Volume Events";
+ 
+     private static final String CONFIG_SAFE_MEDIA_VOLUME_PROP =
+@@ -66,9 +67,11 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
+ 
+     @VisibleForTesting static final int AVRCP_MAX_VOL = 127;
+     private static final int VOLUME_CHANGE_LOGGER_SIZE = 30;
+-    private final int mSafeMediaVolume;
+-    private final int mDeviceMaxVolume;
+-    private final int mNewDeviceVolume;
++    private int mSafeMediaVolume;
++    private final int mLegacySafeMediaVolume;
++    private final int mLegacyMediaMax;
++    private int mDeviceMaxVolume;
++    private int mNewDeviceVolume;
+ 
+     // We can't retrieve the system volume directly as we don't know which stream is used.
+     // We should store it when a new volume value is set. Used for logging only.
+@@ -96,8 +99,27 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
+      *
+      * <p>Max system volume is retrieved from {@link AudioManager}.
+      */
++    private synchronized void refreshVolumeRange() {
++        final int next = mAudioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
++        if (next <= 0 || next == mDeviceMaxVolume) return;
++        final SharedPreferences.Editor editor = getVolumeMap().edit();
++        for (Map.Entry<BluetoothDevice, Integer> entry : mVolumeMap.entrySet()) {
++            final int index = Math.max(entry.getValue() > 0 ? 1 : 0, Math.min(next,
++                    (int) Math.round((double) entry.getValue() * next / mDeviceMaxVolume)));
++            entry.setValue(index);
++            editor.putInt(entry.getKey().getAddress(), index);
++        }
++        if (mLegacySafeMediaVolume >= 0) {
++            mSafeMediaVolume = (int) ((long) mLegacySafeMediaVolume * next / mLegacyMediaMax);
++        }
++        mDeviceMaxVolume = next;
++        mNewDeviceVolume = next / 2;
++        editor.putInt(STORED_MAX, next).apply();
++    }
++
+     @VisibleForTesting
+-    int avrcpToSystemVolume(int avrcpVolume) {
++    synchronized int avrcpToSystemVolume(int avrcpVolume) {
++        refreshVolumeRange();
+         return (int) Math.round((double) avrcpVolume * mDeviceMaxVolume / AVRCP_MAX_VOL);
+     }
+ 
+@@ -108,7 +130,9 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
+      * <p>Max system volume is retrieved from {@link AudioManager}.
+      */
+     @VisibleForTesting
+-    int systemToAvrcpVolume(int deviceVolume) {
++    synchronized int systemToAvrcpVolume(int deviceVolume) {
++        refreshVolumeRange();
++        deviceVolume = Math.max(0, Math.min(mDeviceMaxVolume, deviceVolume));
+         int avrcpVolume =
+                 (int) Math.round((double) deviceVolume * AVRCP_MAX_VOL / mDeviceMaxVolume);
+         if (avrcpVolume > 127) avrcpVolume = 127;
+@@ -184,7 +208,11 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
+         mAudioManager = mAdapterService.getSystemService(AudioManager.class);
+         mNativeInterface = nativeInterface;
+         mDeviceMaxVolume = mAudioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+-        mSafeMediaVolume = SystemProperties.getInt(CONFIG_SAFE_MEDIA_VOLUME_PROP, -1);
++        mLegacySafeMediaVolume = SystemProperties.getInt(CONFIG_SAFE_MEDIA_VOLUME_PROP, -1);
++        final int legacyMax = SystemProperties.getInt("ro.config.media_vol_steps", 15);
++        mLegacyMediaMax = legacyMax > 0 && legacyMax <= 1000 ? legacyMax : 15;
++        mSafeMediaVolume = mLegacySafeMediaVolume < 0 ? -1
++                : (int) ((long) mLegacySafeMediaVolume * mDeviceMaxVolume / mLegacyMediaMax);
+ 
+         mNewDeviceVolume = mDeviceMaxVolume / 2;
+ 
+@@ -193,22 +221,34 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
+         // Load the stored volume preferences into a hash map since shared preferences are slow
+         // to poll and update. If the device has been unbonded since last start remove it from
+         // the map.
++        final int storedMax = getVolumeMap().getInt(STORED_MAX,
++                SystemProperties.getInt("ro.config.media_vol_steps", 15));
++        final int priorMax = storedMax == 7 || storedMax == 15 || storedMax == 30
++                || storedMax == mLegacyMediaMax ? storedMax : mLegacyMediaMax;
+         Map<String, ?> allKeys = getVolumeMap().getAll();
+         SharedPreferences.Editor volumeMapEditor = getVolumeMap().edit();
+         for (Map.Entry<String, ?> entry : allKeys.entrySet()) {
+             String key = entry.getKey();
++            if (STORED_MAX.equals(key)) continue;
++            if (!android.bluetooth.BluetoothAdapter.checkBluetoothAddress(key)) {
++                volumeMapEditor.remove(key);
++                continue;
++            }
+             Object value = entry.getValue();
+             BluetoothDevice d = mAdapterService.getRemoteDevice(key);
+ 
+             if (value instanceof Integer
+                     && mAdapterService.getBondState(d) == BluetoothDevice.BOND_BONDED) {
+-                mVolumeMap.put(d, (Integer) value);
++                final int index = Math.max((Integer) value > 0 ? 1 : 0, Math.min(mDeviceMaxVolume,
++                        (int) Math.round((double) (Integer) value * mDeviceMaxVolume / priorMax)));
++                mVolumeMap.put(d, index);
++                volumeMapEditor.putInt(key, index);
+             } else {
+                 d("Removing " + key + " from the volume map");
+                 volumeMapEditor.remove(key);
+             }
+         }
+-        volumeMapEditor.apply();
++        volumeMapEditor.putInt(STORED_MAX, mDeviceMaxVolume).apply();
+     }
+ 
+     /**
+@@ -216,6 +256,8 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
+      * writes the map in the {@link SharedPreferences}.
+      */
+     synchronized void storeVolumeForDevice(@NonNull BluetoothDevice device, int newVolume) {
++        refreshVolumeRange();
++        newVolume = Math.max(0, Math.min(mDeviceMaxVolume, newVolume));
+         String logHeader = "storeVolumeForDevice(" + device + ", " + newVolume + "): ";
+ 
+         mCurrentSystemVolume = newVolume;
+@@ -232,7 +274,8 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
+         mVolumeEventLogger.logd(TAG, logHeader + "Final volume stored is " + newVolume);
+         // Always use apply() since it is asynchronous, otherwise the call can hang waiting for
+         // storage to be written.
+-        getVolumeMap().edit().putInt(device.getAddress(), newVolume).apply();
++        getVolumeMap().edit().putInt(device.getAddress(), newVolume)
++                .putInt(STORED_MAX, mDeviceMaxVolume).apply();
+     }
+ 
+     /**
+@@ -260,6 +303,7 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
+      * @param defaultValue Value to return if device is not in the map.
+      */
+     synchronized int getVolume(@NonNull BluetoothDevice device, int defaultValue) {
++        refreshVolumeRange();
+         if (!mVolumeMap.containsKey(device)) {
+             Log.w(TAG, "getVolume: Couldn't find volume preference for device: " + device);
+             return defaultValue;
+@@ -270,7 +314,8 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
+     }
+ 
+     /** Returns the system volume (0 - {@code mDeviceMaxVolume}) applied to a new device */
+-    public int getNewDeviceVolume() {
++    public synchronized int getNewDeviceVolume() {
++        refreshVolumeRange();
+         return mNewDeviceVolume;
+     }
+ 
+@@ -281,7 +326,7 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
+      *
+      * @param avrcpVolume in range (0 - 127) received from remote device.
+      */
+-    void setVolume(@NonNull BluetoothDevice device, int avrcpVolume) {
++    synchronized void setVolume(@NonNull BluetoothDevice device, int avrcpVolume) {
+         int deviceVolume = avrcpToSystemVolume(avrcpVolume);
+         mVolumeEventLogger.logd(
+                 TAG,
+@@ -309,7 +354,8 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
+      *
+      * @param deviceVolume in range (0 - {@code mDeviceMaxVolume}) received from system.
+      */
+-    void sendVolumeChanged(@NonNull BluetoothDevice device, int deviceVolume) {
++    synchronized void sendVolumeChanged(@NonNull BluetoothDevice device, int deviceVolume) {
++        refreshVolumeRange();
+         if (deviceVolume == getVolume(device, -1)) {
+             d("sendVolumeChanged: Skipping update volume to same as current.");
+             return;
+@@ -331,7 +377,7 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
+     }
+ 
+     /** Returns whether absolute volume is supported by {@code device}. */
+-    boolean getAbsoluteVolumeSupported(BluetoothDevice device) {
++    synchronized boolean getAbsoluteVolumeSupported(BluetoothDevice device) {
+         if (mDeviceMap.containsKey(device)) {
+             return mDeviceMap.get(device);
+         }
+@@ -427,7 +473,7 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
+         mAudioManager.unregisterAudioDeviceCallback(this);
+     }
+ 
+-    public void dump(StringBuilder sb) {
++    public synchronized void dump(StringBuilder sb) {
+         sb.append("AvrcpVolumeManager:\n");
+         sb.append("  mCurrentDevice: ").append(mCurrentDevice).append("\n");
+         sb.append("  Current System Volume: ").append(mCurrentSystemVolume).append("\n");
+@@ -438,6 +484,11 @@ class AvrcpVolumeManager extends AudioDeviceCallback {
+                         "Device Address", "Device Name", "Vol", "AbsVol"));
+         Map<String, ?> allKeys = getVolumeMap().getAll();
+         for (Map.Entry<String, ?> entry : allKeys.entrySet()) {
++            // Range metadata is not a remote device; never pass it to address validation.
++            if (STORED_MAX.equals(entry.getKey())
++                    || !android.bluetooth.BluetoothAdapter.checkBluetoothAddress(entry.getKey())) {
++                continue;
++            }
+             Object value = entry.getValue();
+             BluetoothDevice d = mAdapterService.getRemoteDevice(entry.getKey());
+             String deviceName = mAdapterService.getRemoteName(d);

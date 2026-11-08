@@ -1,0 +1,144 @@
+diff --git a/overlay/FrameworksResCommon/res/values/config.xml b/overlay/FrameworksResCommon/res/values/config.xml
+index f8f50ef..208a4de 100644
+--- a/overlay/FrameworksResCommon/res/values/config.xml
++++ b/overlay/FrameworksResCommon/res/values/config.xml
+@@ -192,5 +192,4 @@
+     <!-- Whether to select voice/data/sms preference without user confirmation -->
+     <bool name="config_voice_data_sms_auto_fallback">true</bool>
+     <!-- Runtime volume ranges are implemented and tested by the Avium audio service. -->
+-    <bool name="config_enableVolumeStepCustomization">true</bool>
+ </resources>
+diff --git a/udfps/UdfpsHandler.cpp b/udfps/UdfpsHandler.cpp
+index 275a560..11a1a0d 100644
+--- a/udfps/UdfpsHandler.cpp
++++ b/udfps/UdfpsHandler.cpp
+@@ -12,6 +12,9 @@
+ #include <android-base/unique_fd.h>
+ 
+ #include <cerrno>
++#include <atomic>
++#include <chrono>
++#include <sys/eventfd.h>
+ #include <cstdint>
+ #include <poll.h>
+ #include <sys/ioctl.h>
+@@ -94,46 +97,75 @@ struct disp_base displayBasePrimary = {
+ 
+ class XiaomiSm8450UdfpsHandler : public UdfpsHandler {
+   public:
++    ~XiaomiSm8450UdfpsHandler() {
++        stop_events_.store(true);
++        if (wake_fd_ >= 0) {
++            const uint64_t value = 1;
++            ssize_t count;
++            do { count = write(wake_fd_.get(), &value, sizeof(value)); }
++            while (count < 0 && errno == EINTR);
++        }
++        if (event_thread_.joinable()) event_thread_.join();
++    }
++
+     void init(fingerprint_device_t* device) {
+         mDevice = device;
+         disp_fd_ = android::base::unique_fd(open(DISP_FEATURE_PATH, O_RDWR));
+         touch_fd_ = android::base::unique_fd(open(TOUCH_DEV_PATH, O_RDWR));
+ 
+-        // Thread to listen for fod ui changes
+-        std::thread([this]() {
+-            android::base::unique_fd fd(open(DISP_FEATURE_PATH, O_RDWR));
+-            if (fd < 0) {
+-                LOG(ERROR) << "failed to open " << DISP_FEATURE_PATH << " , err: " << fd;
+-                return;
+-            }
+-
+-            // Register for FOD events
+-            struct disp_event_req displayEventRequest = {
+-                    .base = displayBasePrimary,
+-                    .type = MI_DISP_EVENT_FOD,
++        wake_fd_.reset(eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK));
++        if (wake_fd_ < 0) {
++            LOG(ERROR) << "failed to create FOD event shutdown signal";
++            return;
++        }
++        // Owned and joinable: no worker may keep using this handler after destruction.
++        event_thread_ = std::thread([this]() {
++            android::base::unique_fd fd;
++            const auto openEvents = [&fd]() {
++                // Nonblocking reads let malformed/short queued records fail rather than
++                // keeping shutdown stuck waiting for another event payload.
++                fd.reset(open(DISP_FEATURE_PATH, O_RDWR | O_NONBLOCK | O_CLOEXEC));
++                if (fd < 0) return false;
++                struct disp_event_req request = {
++                        .base = displayBasePrimary,
++                        .type = MI_DISP_EVENT_FOD,
++                };
++                return ioctl(fd.get(), MI_DISP_IOCTL_REGISTER_EVENT, &request) >= 0;
+             };
+-            if (ioctl(fd.get(), MI_DISP_IOCTL_REGISTER_EVENT, &displayEventRequest) < 0) {
+-                LOG(ERROR) << "failed to register FOD event";
++            if (!openEvents()) {
++                LOG(ERROR) << "failed to open/register FOD events";
+                 return;
+             }
+-
+-            struct pollfd dispEventPoll = {
+-                    .fd = fd.get(),
+-                    .events = POLLIN,
+-                    .revents = 0,
++            unsigned consecutiveRecoveries = 0;
++            const auto recover = [&]() {
++                // Closing the client fd discards its remaining event payload/offset.
++                // Reopening and registering starts at a fresh event boundary.
++                fd.reset();
++                if (stop_events_.load() || ++consecutiveRecoveries > 3) return false;
++                std::this_thread::sleep_for(std::chrono::milliseconds(50));
++                return !stop_events_.load() && openEvents();
+             };
+-
+-            while (true) {
+-                int rc = poll(&dispEventPoll, 1, -1);
+-                if (rc < 0) {
+-                    LOG(ERROR) << "failed to poll " << DISP_FEATURE_PATH << ", err: " << rc;
++            while (!stop_events_.load()) {
++                struct pollfd events[2] = {
++                        {.fd = fd.get(), .events = POLLIN, .revents = 0},
++                        {.fd = wake_fd_.get(), .events = POLLIN, .revents = 0},
++                };
++                const int rc = poll(events, 2, -1);
++                if (stop_events_.load() || (events[1].revents & (POLLIN | POLLERR | POLLHUP))) break;
++                if (rc < 0 && errno == EINTR) continue;
++                if (rc <= 0 || (events[0].revents & (POLLHUP | POLLERR | POLLNVAL))
++                        || !(events[0].revents & POLLIN)) {
++                    LOG(ERROR) << "FOD event poll failed; reopening client";
++                    if (!recover()) return;
+                     continue;
+                 }
+-
+                 std::shared_ptr<disp_event_resp> response = parseDispEvent(fd.get());
+                 if (!response) {
++                    LOG(ERROR) << "FOD event stream invalid; reopening client";
++                    if (!recover()) return;
+                     continue;
+                 }
++                consecutiveRecoveries = 0;
+ 
+                 if (response->base.type != MI_DISP_EVENT_FOD) {
+                     LOG(ERROR) << "unexpected display event: " << response->base.type;
+@@ -152,7 +184,7 @@ class XiaomiSm8450UdfpsHandler : public UdfpsHandler {
+                                                                        : TARGET_BRIGHTNESS_1000NIT)
+                                         : TARGET_BRIGHTNESS_OFF);
+             }
+-        }).detach();
++        });
+     }
+ 
+     void onFingerDown(uint32_t x, uint32_t y, float /*minor*/, float /*major*/) {
+@@ -228,6 +260,9 @@ class XiaomiSm8450UdfpsHandler : public UdfpsHandler {
+ 
+   private:
+     fingerprint_device_t* mDevice;
++    std::atomic<bool> stop_events_{false};
++    android::base::unique_fd wake_fd_;
++    std::thread event_thread_;
+     android::base::unique_fd disp_fd_;
+     android::base::unique_fd touch_fd_;
+ };

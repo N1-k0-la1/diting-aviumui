@@ -1,0 +1,38 @@
+diff --git a/quickstep/src/com/android/launcher3/QuickstepTransitionManager.java b/quickstep/src/com/android/launcher3/QuickstepTransitionManager.java
+index cfeb0cb..3f0d35c 100644
+--- a/quickstep/src/com/android/launcher3/QuickstepTransitionManager.java
++++ b/quickstep/src/com/android/launcher3/QuickstepTransitionManager.java
+@@ -380,6 +380,7 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
+                 || item.itemType != LauncherSettings.Favorites.ITEM_TYPE_APPLICATION
+                 || !Intent.ACTION_MAIN.equals(intent.getAction())
+                 || !intent.hasCategory(Intent.CATEGORY_LAUNCHER)) return false;
++        final String targetPackage = component.getPackageName();
+         try {
+             // Visible tasks are returned before inactive history. One query at icon
+             // launch time, never on animation frames; don't use the desktop-only cache.
+@@ -388,10 +389,12 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
+                             16, false, false, mLauncher.getDisplayId()));
+             for (ActivityManager.RunningTaskInfo task : tasks) {
+                 if (task.userId == item.user.getIdentifier() && task.isVisible
+-                        && task.baseActivity != null
+                         && task.displayId == mLauncher.getDisplayId()
+                         && WindowConfiguration.isMiniExtWindowMode(task.getWindowingMode())
+-                        && component.getPackageName().equals(task.baseActivity.getPackageName())) {
++                        && ((task.baseActivity != null
++                                && targetPackage.equals(task.baseActivity.getPackageName()))
++                            || (task.topActivity != null
++                                && targetPackage.equals(task.topActivity.getPackageName())))) {
+                     return true;
+                 }
+             }
+@@ -412,7 +415,9 @@ public class QuickstepTransitionManager implements OnDeviceProfileChangeListener
+             final IRemoteCallback end = completeRunnableListCallback(onEndCallback, mLauncher);
+             options.setOnAnimationAbortListener(end);
+             options.setOnAnimationFinishedListener(end);
+-            mLauncher.addEventCallback(EVENT_RESUMED, onEndCallback::executeAllAndDestroy);
++            final Runnable resumeCallback = onEndCallback::executeAllAndDestroy;
++            mLauncher.addEventCallback(EVENT_RESUMED, resumeCallback);
++            onEndCallback.add(() -> mLauncher.removeEventCallback(EVENT_RESUMED, resumeCallback));
+             return new ActivityOptionsWrapper(options, onEndCallback);
+         }
+ 

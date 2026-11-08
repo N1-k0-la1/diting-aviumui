@@ -1,0 +1,44 @@
+diff --git a/services/audiopolicy/engine/common/include/VolumeCurve.h b/services/audiopolicy/engine/common/include/VolumeCurve.h
+index ea771fd..eb90ff0 100644
+--- a/services/audiopolicy/engine/common/include/VolumeCurve.h
++++ b/services/audiopolicy/engine/common/include/VolumeCurve.h
+@@ -28,6 +28,8 @@
+ #include <string>
+ #include <map>
+ #include <utility>
++#include <algorithm>
++#include <cstdint>
+ 
+ namespace android {
+ 
+@@ -78,6 +80,20 @@ public:
+     }
+     status_t initVolume(int indexMin, int indexMax) override
+     {
++        // Keep active/per-device volumes at the same normalized gain when a UI range
++        // changes. AudioPolicy's service lock makes this atomic with range publication.
++        const auto isUiStepRange = [](int max) { return max == 7 || max == 15 || max == 30; };
++        if (indexMin == mIndexMin && mIndexMax > mIndexMin && indexMax > indexMin
++                && isUiStepRange(mIndexMax) && isUiStepRange(indexMax)
++                && indexMax != mIndexMax) {
++            for (auto& [device, index] : mIndexCur) {
++                if (index == 0) continue; // mute is independent of a positive minimum
++                const int clamped = std::max(mIndexMin, std::min(mIndexMax, index));
++                const int64_t numerator = int64_t(clamped - mIndexMin) * (indexMax - indexMin);
++                const int denominator = mIndexMax - mIndexMin;
++                index = std::max(1, indexMin + int((numerator + denominator / 2) / denominator));
++            }
++        }
+         mIndexMin = indexMin;
+         mIndexMax = indexMax;
+         return NO_ERROR;
+@@ -118,8 +134,7 @@ public:
+     int getVolumeIndexMax() const { return mIndexMax; }
+ 
+     int setVolumeIndexMax(int index) {
+-        mIndexMax = index;
+-        return NO_ERROR;
++        return initVolume(mIndexMin, index);
+     }
+ 
+     bool hasVolumeIndexForDevice(audio_devices_t device) const

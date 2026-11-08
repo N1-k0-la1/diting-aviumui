@@ -1,0 +1,45 @@
+diff --git a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+index 17b3557..5fb5a20 100644
+--- a/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
++++ b/quickstep/src/com/android/quickstep/AbsSwipeUpHandler.java
+@@ -3272,32 +3272,22 @@ public abstract class AbsSwipeUpHandler<
+             return;
+         }
+ 
+-        final ActivityManager am = (ActivityManager) mContext.getSystemService(Context.ACTIVITY_SERVICE);
+-        if (am == null) {
++        // Bind this request to the app captured by the gesture, not a mutable MRU list.
++        // Focusing a floating window can reorder recents before this callback runs.
++        final CachedTaskInfo runningTask = mGestureState.getRunningTask();
++        if (runningTask == null || runningTask.isHomeTask() || runningTask.isRecentsTask()
++                || mContext.getPackageName().equals(runningTask.getPackageName())) {
+             return;
+         }
+-        final List<ActivityManager.RecentTaskInfo> recentTasks = 
+-                am.getRecentTasks(2, ActivityManager.RECENT_WITH_EXCLUDED);
+-
+-        if (recentTasks == null || recentTasks.isEmpty()) {
+-            return;
+-        }
+-        final ActivityManager.RecentTaskInfo currentTask = recentTasks.get(0);
+-        final int taskId = currentTask.id;
+-
+-        final String launcherPackageName = mContext.getPackageName();
+-        if (currentTask.baseIntent != null && launcherPackageName.equals(currentTask.baseIntent.getComponent().getPackageName())) {
+-            return;
+-        }
+-
++        final int taskId = mGestureState.getTopRunningTaskId();
+         if (taskId <= 0) {
+-
+             return;
+         }
+ 
+         final ActivityOptions options = ActivityOptions.makeBasic();
+-        // Match the sidebar entry: 101 is the legacy single corner window.
++        // Keep independent mini task identity, but start as a compact corner window.
+         options.setLaunchWindowingMode(WINDOWING_MODE_MINI_WINDOW_EXT);
++        options.setLaunchMiniWindowCompact(true);
+ 
+         try {
+             ActivityTaskManager.getService().startActivityFromRecents(taskId, options.toBundle());

@@ -1,0 +1,578 @@
+diff --git a/core/java/android/app/ActivityOptions.java b/core/java/android/app/ActivityOptions.java
+index 29d16495d..f6bb59138 100644
+--- a/core/java/android/app/ActivityOptions.java
++++ b/core/java/android/app/ActivityOptions.java
+@@ -594,6 +594,9 @@ public class ActivityOptions extends ComponentOptions {
+     @WindowConfiguration.WindowingMode
+     private int mLaunchWindowingMode = WINDOWING_MODE_UNDEFINED;
+     private boolean mLaunchMiniWindowCompact;
++    private Rect mLaunchMiniWindowStartBounds;
++    private static final String KEY_LAUNCH_MINI_WINDOW_START_BOUNDS =
++            "android.activity.launchMiniWindowStartBounds";
+     @WindowConfiguration.ActivityType
+     private int mLaunchActivityType = ACTIVITY_TYPE_UNDEFINED;
+     private int mLaunchTaskId = -1;
+@@ -1435,6 +1438,8 @@ public class ActivityOptions extends ComponentOptions {
+         mLaunchTaskFragmentToken = opts.getBinder(KEY_LAUNCH_TASK_FRAGMENT_TOKEN);
+         mLaunchWindowingMode = opts.getInt(KEY_LAUNCH_WINDOWING_MODE, WINDOWING_MODE_UNDEFINED);
+         mLaunchMiniWindowCompact = opts.getBoolean(KEY_LAUNCH_MINI_WINDOW_COMPACT, false);
++        final Rect miniStart = opts.getParcelable(KEY_LAUNCH_MINI_WINDOW_START_BOUNDS, Rect.class);
++        setLaunchMiniWindowStartBounds(miniStart);
+         mLaunchActivityType = opts.getInt(KEY_LAUNCH_ACTIVITY_TYPE, ACTIVITY_TYPE_UNDEFINED);
+         mLaunchTaskId = opts.getInt(KEY_LAUNCH_TASK_ID, -1);
+         mPendingIntentLaunchFlags = opts.getInt(KEY_PENDING_INTENT_LAUNCH_FLAGS, 0);
+@@ -1889,6 +1894,17 @@ public class ActivityOptions extends ComponentOptions {
+         mLaunchMiniWindowCompact = compact;
+     }
+ 
++    /** @hide */
++    public void setLaunchMiniWindowStartBounds(@Nullable Rect bounds) {
++        mLaunchMiniWindowStartBounds = bounds == null || bounds.isEmpty() ? null : new Rect(bounds);
++    }
++
++    /** @hide Gesture's rendered bounds; never used as the app's configuration bounds. */
++    @Nullable
++    public Rect getLaunchMiniWindowStartBounds() {
++        return mLaunchMiniWindowStartBounds == null ? null : new Rect(mLaunchMiniWindowStartBounds);
++    }
++
+     /** @hide */
+     public boolean isLaunchMiniWindowCompact() {
+         return mLaunchMiniWindowCompact;
+@@ -2626,6 +2642,9 @@ public class ActivityOptions extends ComponentOptions {
+         if (mLaunchMiniWindowCompact
+                 || WindowConfiguration.isMiniExtWindowMode(mLaunchWindowingMode)) {
+             b.putBoolean(KEY_LAUNCH_MINI_WINDOW_COMPACT, mLaunchMiniWindowCompact);
++            if (mLaunchMiniWindowStartBounds != null) {
++                b.putParcelable(KEY_LAUNCH_MINI_WINDOW_START_BOUNDS, new Rect(mLaunchMiniWindowStartBounds));
++            }
+         }
+         if (mLaunchActivityType != ACTIVITY_TYPE_UNDEFINED) {
+             b.putInt(KEY_LAUNCH_ACTIVITY_TYPE, mLaunchActivityType);
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationAdapter.java b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationAdapter.java
+index d18ddd84e..705e6f15a 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationAdapter.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationAdapter.java
+@@ -84,7 +84,11 @@ class PopUpViewTransitionAnimationAdapter {
+                     / mAnimation.getDuration());
+             t.setCornerRadius(mLeash, mChange.mPopUpView.mStartCornerRadius +
+                     (mChange.mPopUpView.mEndCornerRadius - mChange.mPopUpView.mStartCornerRadius) * interpolation);
+-            t.setWindowCrop(mLeash, mChange.mPopUpView.mWindowCrop);
++            // End-buffer coordinates are authoritative for every frame, including
++            // rotation. The old portrait crop must not mask half a landscape task.
++            final Rect crop = new Rect(mChange.getEndAbsBounds());
++            crop.offsetTo(0, 0);
++            t.setWindowCrop(mLeash, crop);
+         }
+     }
+ 
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationRunner.java b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationRunner.java
+index 1910f42cd..0d3a360df 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationRunner.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationRunner.java
+@@ -7,6 +7,8 @@ package com.android.wm.shell.popupview;
+ 
+ import static android.view.WindowManager.TRANSIT_CHANGE;
+ import static android.view.WindowManager.TRANSIT_TO_BACK;
++import static android.view.WindowManager.TRANSIT_TO_FRONT;
++import static android.view.WindowManager.TRANSIT_OPEN;
+ import static android.window.TransitionInfo.FLAG_EXIT_POP_UP_VIEW_BY_DRAG;
+ import static android.window.TransitionInfo.FLAG_LAUNCH_POP_UP_VIEW_FROM_RECENTS;
+ import static android.window.TransitionInfo.FLAG_POP_UP_VIEW;
+@@ -66,6 +68,7 @@ class PopUpViewTransitionAnimationRunner {
+                     adapter.onAnimationUpdate(t, valueAnimator.getCurrentPlayTime());
+                 }
+                 t.apply();
++                t.close();
+             });
+             prepareForFirstFrame(startT, adapters);
+         }
+@@ -103,7 +106,11 @@ class PopUpViewTransitionAnimationRunner {
+             if ((flags & FLAG_POP_UP_VIEW) == 0) {
+                 continue;
+             }
+-            if (change.getMode() != TRANSIT_CHANGE) {
++            // A mode change can be classified TO_FRONT/OPEN when an existing recent
++            // task is restored. It still needs the same geometry animation.
++            if (change.getMode() != TRANSIT_CHANGE
++                    && change.getMode() != TRANSIT_TO_FRONT
++                    && change.getMode() != TRANSIT_OPEN) {
+                 if (change.getMode() == TRANSIT_TO_BACK) {
+                     if (DEBUG_POP_UP) {
+                         Slog.d(TAG, "createAnimationAdapters, fade out");
+@@ -120,15 +127,13 @@ class PopUpViewTransitionAnimationRunner {
+                         Slog.d(TAG, "createAnimationAdapters, launch from recents");
+                     }
+                     adapters.add(new PopUpViewTransitionAnimationAdapter(
+-                            mAnimationSpec.createLaunchFromRecentsAnimation(change), change));
++                            mAnimationSpec.createAnimation(change), change));
+                 } else if ((flags & FLAG_EXIT_POP_UP_VIEW_BY_DRAG) != 0) {
+                     if (DEBUG_POP_UP) {
+                         Slog.d(TAG, "createAnimationAdapters, by drag");
+                     }
+-                    for (PopUpViewTransitionAnimationAdapter adapter :
+-                            mAnimationSpec.createChangeAnimationAdapters(info, t)) {
+-                        adapters.add(adapter);
+-                    }
++                    adapters.add(new PopUpViewTransitionAnimationAdapter(
++                            mAnimationSpec.createAnimation(change), change));
+                 } else {
+                     if (DEBUG_POP_UP) {
+                         Slog.d(TAG, "createAnimationAdapters, default");
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationSpec.java b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationSpec.java
+index d9457ec9b..49586d885 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationSpec.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionAnimationSpec.java
+@@ -141,21 +141,24 @@ class PopUpViewTransitionAnimationSpec {
+         final float startScale = change.mPopUpView.mStartScale;
+         final float endScale = change.mPopUpView.mEndScale;
+         
+-        final ScaleAnimation scaleAnimation = new ScaleAnimation(startScale, endScale, startScale, endScale);
+-        
+-        if (startScale > endScale) {
+-            scaleAnimation.setInterpolator(INTERPOLATOR_SCALE_BOUNCE);
+-            scaleAnimation.setDuration((long) (520.0f * mTransitionAnimationScaleSetting));
+-        } else {
+-            scaleAnimation.setInterpolator(INTERPOLATOR_SCALE_SMOOTH);
+-            scaleAnimation.setDuration(duration);
+-        }
++        final Rect startBounds = change.mPopUpView.mStartDragBounds;
++        final Rect endBounds = change.getEndAbsBounds();
++        final float startX = !startBounds.isEmpty() && !endBounds.isEmpty()
++                ? startScale * startBounds.width() / endBounds.width() : startScale;
++        final float startY = !startBounds.isEmpty() && !endBounds.isEmpty()
++                ? startScale * startBounds.height() / endBounds.height() : startScale;
++        // Buffers can change aspect ratio (portrait mini -> landscape fullscreen).
++        // Interpolate their two axes, rather than clipping a landscape task to a portrait crop.
++        final ScaleAnimation scaleAnimation = new ScaleAnimation(startX, endScale, startY, endScale);
++
++        scaleAnimation.setInterpolator(INTERPOLATOR_MODE_CHANGING);
++        scaleAnimation.setDuration(duration);
+         animationSet.addAnimation(scaleAnimation);
+-        
++
+         final TranslateAnimation translateAnimation = new TranslateAnimation(change.mPopUpView.mStartPos.x,
+                 change.mPopUpView.mEndPos.x, change.mPopUpView.mStartPos.y, change.mPopUpView.mEndPos.y);
+-        translateAnimation.setInterpolator(INTERPOLATOR_MODE_CHANGING_FAST);
+-        translateAnimation.setDuration((long) (300.0f * mTransitionAnimationScaleSetting));
++        translateAnimation.setInterpolator(INTERPOLATOR_MODE_CHANGING);
++        translateAnimation.setDuration(duration);
+         animationSet.addAnimation(translateAnimation);
+         
+         animationSet.initialize(0, 0, change.mPopUpView.mAppBounds.width(), change.mPopUpView.mAppBounds.height());
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionHandler.java b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionHandler.java
+index eac85ac15..422d4f889 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionHandler.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/popupview/PopUpViewTransitionHandler.java
+@@ -6,6 +6,7 @@
+ package com.android.wm.shell.popupview;
+ 
+ import static android.view.WindowManager.TRANSIT_CHANGE;
++import static com.android.wm.shell.transition.Transitions.TRANSIT_END_RECENTS_TRANSITION;
+ import static android.window.TransitionInfo.FLAG_POP_UP_VIEW;
+ 
+ import static org.rising.DebugConstants.DEBUG_POP_UP;
+@@ -47,7 +48,8 @@ public class PopUpViewTransitionHandler implements Transitions.TransitionHandler
+     @Override
+     public boolean startAnimation(IBinder binder, TransitionInfo info, SurfaceControl.Transaction startT,
+             SurfaceControl.Transaction endT, Transitions.TransitionFinishCallback callback) {
+-        if (info.getType() == TRANSIT_CHANGE) {
++        if (info.getType() == TRANSIT_CHANGE
++                || info.getType() == TRANSIT_END_RECENTS_TRANSITION) {
+             boolean hasPopUpView = false;
+             for (TransitionInfo.Change change : info.getChanges()) {
+                 if ((change.getFlags() & FLAG_POP_UP_VIEW) != 0) {
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/recents/IRecentsAnimationController.aidl b/libs/WindowManager/Shell/src/com/android/wm/shell/recents/IRecentsAnimationController.aidl
+index 97d872e56..83cf1e1c0 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/recents/IRecentsAnimationController.aidl
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/recents/IRecentsAnimationController.aidl
+@@ -17,6 +17,7 @@
+ package com.android.wm.shell.recents;
+ 
+ import android.graphics.GraphicBuffer;
++import android.graphics.Rect;
+ import android.view.IRemoteAnimationFinishedCallback;
+ import android.view.RemoteAnimationTarget;
+ import android.view.SurfaceControl;
+@@ -98,4 +99,7 @@ interface IRecentsAnimationController {
+      */
+     oneway void handOffAnimation(in RemoteAnimationTarget[] targets,
+                     in WindowAnimationState[] states);
++
++    /** Capture this recents task as the mini destination before calling finish(). */
++    boolean setFinishMiniWindowTask(int taskId, in Rect renderedBounds);
+ }
+diff --git a/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java b/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
+index 937b92db4..75a459579 100644
+--- a/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
++++ b/libs/WindowManager/Shell/src/com/android/wm/shell/recents/RecentsTransitionHandler.java
+@@ -19,6 +19,7 @@ package com.android.wm.shell.recents;
+ import static android.app.ActivityTaskManager.INVALID_TASK_ID;
+ import static android.app.WindowConfiguration.ACTIVITY_TYPE_HOME;
+ import static android.app.WindowConfiguration.ACTIVITY_TYPE_RECENTS;
++import static android.app.WindowConfiguration.ACTIVITY_TYPE_STANDARD;
+ import static android.app.WindowConfiguration.WINDOWING_MODE_FULLSCREEN;
+ import static android.view.Display.DEFAULT_DISPLAY;
+ import static android.view.Display.INVALID_DISPLAY;
+@@ -49,6 +50,7 @@ import android.annotation.Nullable;
+ import android.annotation.SuppressLint;
+ import android.app.ActivityManager;
+ import android.app.ActivityOptions;
++import android.app.WindowConfiguration;
+ import android.app.ActivityTaskManager;
+ import android.app.IApplicationThread;
+ import android.app.PendingIntent;
+@@ -442,6 +444,8 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+ 
+         private WindowContainerToken mPipTask = null;
+         private int mPipTaskId = -1;
++        private TaskState mFinishMiniWindowTask;
++        private Rect mFinishMiniWindowBounds;
+         private WindowContainerToken mRecentsTask = null;
+         private int mRecentsTaskId = -1;
+         private TransitionInfo mInfo = null;
+@@ -663,6 +667,8 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+             mTransition = null;
+             mPendingPauseSnapshotsForCancel = null;
+             mPipTaskId = -1;
++            mFinishMiniWindowTask = null;
++            mFinishMiniWindowBounds = null;
+             mPipTask = null;
+             mPipTransaction = null;
+             mPendingRunnerFinishCb = null;
+@@ -1065,6 +1071,14 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+             }
+ 
+             if (info.getType() == TRANSIT_END_RECENTS_TRANSITION) {
++                if (mFinishMiniWindowTask != null) {
++                    // The finish WCT already changed this exact task into a mini. End
++                    // recents without consuming the bookend: it must play as its own
++                    // popup animation, starting at the captured gesture rectangle.
++                    // Consuming it here would apply its final geometry as a jump cut.
++                    onFinishInner(null /* wct */);
++                    return;
++                }
+                 // This is a pending finish, so merge the end transition to trigger completing
+                 // the cleanup of the recents transition
+                 ProtoLog.v(ShellProtoLogGroup.WM_SHELL_RECENTS_TRANSITION,
+@@ -1523,6 +1537,28 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+             });
+         }
+ 
++        @Override
++        public boolean setFinishMiniWindowTask(int taskId, Rect renderedBounds) {
++            final Rect bounds = renderedBounds == null ? new Rect() : new Rect(renderedBounds);
++            final Boolean accepted = mExecutor.executeBlockingForResult(() -> {
++                if (mFinishCB == null || mPendingFinishTransition != null
++                        || isSyntheticTransition() || mKeyguardLocked || mWillFinishToHome
++                        || mState != STATE_NORMAL || bounds.isEmpty()
++                        || mPausingTasks == null) return false;
++                for (TaskState task : mPausingTasks) {
++                    if (task.mTaskInfo.taskId != taskId || !task.isLeaf()
++                            || task.mTaskInfo.getWindowingMode()
++                                    != WindowConfiguration.WINDOWING_MODE_FULLSCREEN
++                            || task.mTaskInfo.getActivityType() != ACTIVITY_TYPE_STANDARD) continue;
++                    mFinishMiniWindowTask = task;
++                    mFinishMiniWindowBounds = bounds;
++                    return true;
++                }
++                return false;
++            }, Boolean.class);
++            return Boolean.TRUE.equals(accepted);
++        }
++
+         @Override
+         public void setFinishTaskTransaction(int taskId,
+                 PictureInPictureSurfaceTransaction finishTransaction, SurfaceControl overlay) {
+@@ -1746,6 +1782,15 @@ public class RecentsTransitionHandler implements Transitions.TransitionHandler,
+                 }
+             }
+ 
++            if (mFinishMiniWindowTask != null && returningToApp && !mKeyguardLocked) {
++                final ActivityOptions options = ActivityOptions.makeBasic();
++                options.setLaunchWindowingMode(WindowConfiguration.WINDOWING_MODE_MINI_WINDOW_EXT);
++                options.setLaunchMiniWindowCompact(true);
++                options.setLaunchMiniWindowStartBounds(mFinishMiniWindowBounds);
++                wct.startTask(mFinishMiniWindowTask.mTaskInfo.taskId, options.toBundle());
++                requiresBookendTransition = true;
++            }
++
+             // Notify the mixers of the pending finish
+             for (int i = 0; i < mMixers.size(); ++i) {
+                 mMixers.get(i).handleFinishRecents(returningToApp, wct, t);
+diff --git a/packages/SystemUI/shared/src/com/android/systemui/shared/system/RecentsAnimationControllerCompat.java b/packages/SystemUI/shared/src/com/android/systemui/shared/system/RecentsAnimationControllerCompat.java
+index 6e23a0783..58e48c097 100644
+--- a/packages/SystemUI/shared/src/com/android/systemui/shared/system/RecentsAnimationControllerCompat.java
++++ b/packages/SystemUI/shared/src/com/android/systemui/shared/system/RecentsAnimationControllerCompat.java
+@@ -17,6 +17,7 @@
+ package com.android.systemui.shared.system;
+ 
+ import android.os.RemoteException;
++import android.graphics.Rect;
+ import android.util.Log;
+ import android.view.RemoteAnimationTarget;
+ import android.view.SurfaceControl;
+@@ -38,6 +39,15 @@ public class RecentsAnimationControllerCompat {
+         mAnimationController = animationController;
+     }
+ 
++    public boolean setFinishMiniWindowTask(int taskId, Rect renderedBounds) {
++        try {
++            return mAnimationController.setFinishMiniWindowTask(taskId, renderedBounds);
++        } catch (RemoteException e) {
++            Log.e(TAG, "Failed to queue mini-window handoff", e);
++            return false;
++        }
++    }
++
+     public void setInputConsumerEnabled(boolean enabled) {
+         try {
+             mAnimationController.setInputConsumerEnabled(enabled);
+diff --git a/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java b/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
+index bf9aacf5c..772eb00e7 100644
+--- a/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
++++ b/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
+@@ -314,6 +314,7 @@ class MiniWindowEdgeBarHelper {
+                 final boolean compactTap = mGestureActive && mCompactGesture && mDragAxis == AXIS_NONE;
+                 final boolean resized = mGestureActive && mDragAxis == AXIS_RESIZE;
+                 final int target = mExitTarget;
++                final boolean startedCompact = mCompactGesture;
+                 final boolean cornerResized = mGestureActive && mDragAxis == AXIS_CORNER && mCornerResized;
+                 // Invalidate queued drag frames before the final mode/bounds update.
+                 resetGestureState();
+@@ -325,6 +326,11 @@ class MiniWindowEdgeBarHelper {
+                 }
+                 if (resized && canManipulateTask()) {
+                     if (target == EXIT_PINNED) {
++                        // The live drag scale is already near the compact threshold. Save
++                        // the expanded size from DOWN, not that transient shrunken scale.
++                        if (!startedCompact) {
++                            mTaskWindowSurfaceInfo.rememberExpandedMiniWindowScale(mStartScale);
++                        }
+                         PopUpWindowController.getInstance().enterPinnedWindowingMode(mTask);
+                     } else if (target == EXIT_FULL) {
+                         PopUpWindowController.getInstance().exitMiniWindowingMode(mTask);
+diff --git a/services/core/java/com/android/server/wm/PopUpWindowController.java b/services/core/java/com/android/server/wm/PopUpWindowController.java
+index 85c9d6d78..0429efc89 100644
+--- a/services/core/java/com/android/server/wm/PopUpWindowController.java
++++ b/services/core/java/com/android/server/wm/PopUpWindowController.java
+@@ -637,6 +637,8 @@ public class PopUpWindowController {
+         final Task root = task.getRootTask();
+         final Task target = root != null ? root : task;
+         if (!target.getWindowConfiguration().isMiniExtWindowMode()) {
++            target.mWindowContainerExt.getTaskWindowSurfaceInfo()
++                    .setMiniWindowLaunchStartBounds(options.getLaunchMiniWindowStartBounds());
+             target.mWindowContainerExt.getTaskWindowSurfaceInfo()
+                     .setMiniWindowCompact(options.isLaunchMiniWindowCompact());
+         }
+@@ -1069,14 +1071,17 @@ public class PopUpWindowController {
+                                         + " scale=" + realScale + " bounds=" + bounds);
+                             }
+                             
+-                            mService.mTransactionFactory.get()
++                            // Submit with WM's synchronized launch transaction. An
++                            // independent apply here exposes final mini geometry while
++                            // recents is still drawing the old gesture transform.
++                            rootTask.getSyncTransaction()
+                                     .setPosition(rootTask.mSurfaceControl, windowPos.x, windowPos.y)
+                                     .setWindowCrop(rootTask.mSurfaceControl, bounds.width(), bounds.height())
+                                     .setScale(rootTask.mSurfaceControl, realScale, realScale)
+                                     .setCornerRadius(rootTask.mSurfaceControl, surfaceInfo.getCornerRadius())
+                                     .setAlpha(rootTask.mSurfaceControl, 1.0f)
+-                                    .show(rootTask.mSurfaceControl)
+-                                    .apply();
++                                    .show(rootTask.mSurfaceControl);
++                            mService.scheduleAnimationLocked();
+                         } else if (DEBUG_POP_UP) {
+                             Slog.w(TAG, "Cannot force update mini window surface: mDisplayContent is null");
+                         }
+diff --git a/services/core/java/com/android/server/wm/SurfaceFreezerExt.java b/services/core/java/com/android/server/wm/SurfaceFreezerExt.java
+index 42a3d707c..4f3b1c22f 100644
+--- a/services/core/java/com/android/server/wm/SurfaceFreezerExt.java
++++ b/services/core/java/com/android/server/wm/SurfaceFreezerExt.java
+@@ -125,6 +125,7 @@ class SurfaceFreezerExt {
+         reset(t);
+         mFreezeBounds.set(startBounds);
+         mFreezeTaskWindowSurfaceInfo = new TaskWindowSurfaceInfo(taskWindowSurfaceInfo, mPreFreezedWindowingMode);
++        mFreezeTaskWindowSurfaceInfo.setFrozenTaskBounds(startBounds);
+         
+         if (DEBUG_POP_UP) {
+             Slog.d(TAG, "freeze(): startBounds=" + startBounds);
+@@ -155,6 +156,7 @@ class SurfaceFreezerExt {
+             }
+             mFreezeBounds.set(startBounds);
+             mFreezeTaskWindowSurfaceInfo = new TaskWindowSurfaceInfo(info, mPreFreezedWindowingMode);
++            mFreezeTaskWindowSurfaceInfo.setFrozenTaskBounds(startBounds);
+         }
+     }
+ 
+diff --git a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+index ed4407d4c..1f1cc8446 100644
+--- a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
++++ b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+@@ -69,6 +69,17 @@ class TaskWindowSurfaceInfo {
+     private boolean mMiniPlacementPending;
+     // Compact and expanded presentations share one independently registered mini task.
+     private volatile boolean mMiniWindowCompact;
++    private Rect mMiniWindowLaunchStartBounds;
++
++    void setMiniWindowLaunchStartBounds(Rect bounds) {
++        mMiniWindowLaunchStartBounds = bounds == null || bounds.isEmpty() ? null : new Rect(bounds);
++    }
++
++    Rect takeMiniWindowLaunchStartBounds() {
++        final Rect result = mMiniWindowLaunchStartBounds;
++        mMiniWindowLaunchStartBounds = null;
++        return result;
++    }
+ 
+     boolean isMiniWindowCompact() { return mMiniWindowCompact; }
+     void setMiniWindowCompact(boolean compact) { mMiniWindowCompact = compact; }
+@@ -89,13 +100,39 @@ class TaskWindowSurfaceInfo {
+         }
+         if (Float.isFinite(mUserMiniWindowScale)) return mUserMiniWindowScale;
+         final int rotation = mTask.mDisplayContent != null ? mTask.mDisplayContent.getRotation() : 0;
+-        return WindowResizingAlgorithm.getDefaultMiniWindowScale(
+-                mTask.getConfiguration().orientation, rotation)
++        final Rect bounds = mTask.getBounds();
++        final int orientation = bounds.width() > bounds.height()
++                ? Configuration.ORIENTATION_LANDSCAPE : Configuration.ORIENTATION_PORTRAIT;
++        return WindowResizingAlgorithm.getDefaultMiniWindowScale(orientation, rotation)
+                 * mDefaultMiniScalePercent / 100f;
+     }
+ 
+     void rememberUserMiniWindowScale() {
+-        if (!mMiniWindowCompact) mUserMiniWindowScale = getWindowSurfaceScale();
++        rememberExpandedMiniWindowScale(getWindowSurfaceScale());
++    }
++
++    void rememberExpandedMiniWindowScale(float scale) {
++        if (!mMiniWindowCompact && Float.isFinite(scale) && scale > 0f) {
++            mUserMiniWindowScale = scale;
++        }
++    }
++
++    // Frozen geometry must not read the task after WM has changed its bounds/rotation.
++    private final Rect mFrozenTaskBounds = new Rect();
++    private final Rect mFrozenDisplayBounds = new Rect();
++
++    void setFrozenTaskBounds(Rect bounds) { mFrozenTaskBounds.set(bounds); }
++
++    Rect getTransitionTaskBounds() {
++        return new Rect(mFrozenTaskBounds.isEmpty() ? mTask.getBounds() : mFrozenTaskBounds);
++    }
++
++    Rect getTransitionDisplayBounds() {
++        final Rect bounds = new Rect(mFrozenDisplayBounds);
++        if (bounds.isEmpty() && mTask.mDisplayContent != null) {
++            mTask.mDisplayContent.getBounds(bounds);
++        }
++        return bounds;
+     }
+ 
+     Rect getMiniWindowVisualBounds() {
+@@ -217,7 +254,11 @@ class TaskWindowSurfaceInfo {
+         mService = other.mService;
+ 
+         mFreezedWindowingMode = preFreezedWindowingMode;
+-        mConfiguration.setTo(mTask.getConfiguration());
++        mConfiguration.setTo(other.mConfiguration);
++        mFrozenTaskBounds.set(other.mTask.getBounds());
++        if (other.mTask.mDisplayContent != null) {
++            other.mTask.mDisplayContent.getBounds(mFrozenDisplayBounds);
++        }
+         mMute = other.getMute();
+ 
+         mForceUpdateDpiList = Arrays.asList(mService.mContext.getResources()
+diff --git a/services/core/java/com/android/server/wm/TransitionInfoExt.java b/services/core/java/com/android/server/wm/TransitionInfoExt.java
+index 516e66a2f..a496d0cb3 100644
+--- a/services/core/java/com/android/server/wm/TransitionInfoExt.java
++++ b/services/core/java/com/android/server/wm/TransitionInfoExt.java
+@@ -36,11 +36,8 @@ public class TransitionInfoExt {
+                 : task.getConfiguration().windowConfiguration.getWindowingMode();
+ 
+         if (WindowConfiguration.isPopUpWindowMode(windowingMode)) {
+-            final Rect displayBound = new Rect();
+-            if (task.mDisplayContent != null) {
+-                task.mDisplayContent.getBounds(displayBound);
+-            }
+-            final Rect bound = task.getBounds();
++            final Rect displayBound = info.getTransitionDisplayBounds();
++            final Rect bound = info.getTransitionTaskBounds();
+             final boolean isPinned = WindowConfiguration.isPinnedExtWindowMode(windowingMode);
+             if (isPinned) {
+                 WindowResizingAlgorithm.getPositionAndScaleFactorForTask(
+@@ -79,30 +76,15 @@ public class TransitionInfoExt {
+         if (info.mTask != null) {
+             info.mTask.getBounds(mPopUpViewInfo.mWindowCrop);
+ 
+-            try {
+-                java.lang.reflect.Field freezerField = info.mTask.getClass().getDeclaredField("mSurfaceFreezer");
+-                freezerField.setAccessible(true);
+-                Object surfaceFreezer = freezerField.get(info.mTask);
+-
+-                if (surfaceFreezer != null) {
+-                    java.lang.reflect.Field boundsField = surfaceFreezer.getClass().getDeclaredField("mFreezeBounds");
+-                    boundsField.setAccessible(true);
+-                    Rect freezeBounds = (Rect) boundsField.get(surfaceFreezer);
+-
+-                    if (freezeBounds != null) {
+-                        mPopUpViewInfo.mStartDragBounds.set(freezeBounds);
+-                    } else {
+-                        info.mTask.getBounds(mPopUpViewInfo.mStartDragBounds);
+-                    }
+-                } else {
+-                    info.mTask.getBounds(mPopUpViewInfo.mStartDragBounds);
+-                }
+-            } catch (Exception e) {
+-                if (DEBUG_POP_UP) {
+-                    Slog.w(TAG, "Unable to access surface freezer bounds, using task bounds as fallback", e);
+-                }
+-                info.mTask.getBounds(mPopUpViewInfo.mStartDragBounds);
+-            }
++            // SurfaceFreezerExt owns the captured bounds; the task's unrelated legacy
++            // mSurfaceFreezer is neither the same object nor a stable metadata API.
++            mPopUpViewInfo.mStartDragBounds.set(freezeInfo.getTransitionTaskBounds());
++        }
++        final Rect gestureStart = info.takeMiniWindowLaunchStartBounds();
++        if (gestureStart != null && !gestureStart.isEmpty()) {
++            mPopUpViewInfo.mStartPos.set(gestureStart.left, gestureStart.top);
++            mPopUpViewInfo.mStartScale = 1f;
++            mPopUpViewInfo.mStartDragBounds.set(0, 0, gestureStart.width(), gestureStart.height());
+         }
+         if (DEBUG_POP_UP) {
+             Slog.d(TAG, "setupPopUpViewInfo, info=" + mPopUpViewInfo);
+diff --git a/services/core/java/com/android/server/wm/WindowContainerExt.java b/services/core/java/com/android/server/wm/WindowContainerExt.java
+index 9b0dc9e0b..722716e03 100644
+--- a/services/core/java/com/android/server/wm/WindowContainerExt.java
++++ b/services/core/java/com/android/server/wm/WindowContainerExt.java
+@@ -315,6 +315,12 @@ class WindowContainerExt implements SurfaceFreezerExt.Freezable, SurfaceAnimator
+         if (!mTransitionController.isShellTransitionsEnabled()) {
+             return;
+         }
++        // A recents bookend or another launch can own the transition. Capture the
++        // old geometry before its WCT changes mode/bounds, even without our own token.
++        if (mTaskWindowSurfaceInfo != null) {
++            mFreezerExt.setPreFreezedWindowingMode(mWc.getWindowingMode());
++            mFreezerExt.transitionFreeze(new Rect(mWc.getBounds()), mTaskWindowSurfaceInfo);
++        }
+         if (mTransitionController.isCollecting()) {
+             if (DEBUG_POP_UP) {
+                 Slog.d(TAG, "prepareTransition(), isCollecting, return");
+@@ -334,7 +340,7 @@ class WindowContainerExt implements SurfaceFreezerExt.Freezable, SurfaceAnimator
+     }
+ 
+     void scheduleTransition() {
+-        if (mTransition == null) {
++        if (mTransition == null && !mTransitionController.isCollecting()) {
+             return;
+         }
+         if (mWc.getWindowConfiguration().isPopUpWindowMode() ||
+@@ -345,6 +351,7 @@ class WindowContainerExt implements SurfaceFreezerExt.Freezable, SurfaceAnimator
+                 mTaskWindowSurfaceInfo.scheduleTransition(info, mWc.getDisplayContent().getDisplayInfo());
+             }
+         }
++        if (mTransition == null) return; // The external owner starts/finishes its token.
+         if (DEBUG_POP_UP) {
+             Slog.d(TAG, "scheduleTransition(), requestStartTransition");
+         }

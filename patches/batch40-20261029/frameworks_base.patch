@@ -1,0 +1,1630 @@
+diff --git a/core/java/com/android/internal/util/android/PopUpSettingsHelper.java b/core/java/com/android/internal/util/android/PopUpSettingsHelper.java
+index 26082c407..df134a71d 100644
+--- a/core/java/com/android/internal/util/android/PopUpSettingsHelper.java
++++ b/core/java/com/android/internal/util/android/PopUpSettingsHelper.java
+@@ -22,6 +22,17 @@ import org.rising.view.PopUpViewManager;
+ /** @hide */
+ public class PopUpSettingsHelper {
+ 
++    public static final String MINI_NAV_TRANSPARENCY = "avium_mini_nav_transparency";
++    public static final String MINI_RESIZE_TRANSPARENCY = "avium_mini_resize_transparency";
++    public static final String MINI_RESIZE_CORNER = "avium_mini_resize_corner";
++    public static final String MINI_DEFAULT_SCALE = "avium_mini_default_scale";
++
++    public static int getControlValue(Context context, String key, int fallback, int min, int max) {
++        final int value = Settings.System.getIntForUser(context.getContentResolver(), key,
++                fallback, UserHandle.USER_CURRENT);
++        return value < min || value > max ? fallback : value;
++    }
++
+     private PopUpSettingsHelper() {}
+ 
+     public static boolean isNotificationJumpEnabled(Context context, boolean landscape) {
+diff --git a/packages/SettingsProvider/src/android/provider/settings/validators/SystemSettingsValidators.java b/packages/SettingsProvider/src/android/provider/settings/validators/SystemSettingsValidators.java
+index 3bc238dc2..2e00e4ab3 100644
+--- a/packages/SettingsProvider/src/android/provider/settings/validators/SystemSettingsValidators.java
++++ b/packages/SettingsProvider/src/android/provider/settings/validators/SystemSettingsValidators.java
+@@ -54,6 +54,10 @@ public class SystemSettingsValidators {
+     public static final Map<String, Validator> VALIDATORS = new ArrayMap<>();
+ 
+     static {
++        VALIDATORS.put("avium_mini_nav_transparency", new InclusiveIntegerRangeValidator(0, 100));
++        VALIDATORS.put("avium_mini_resize_transparency", new InclusiveIntegerRangeValidator(0, 100));
++        VALIDATORS.put("avium_mini_resize_corner", new InclusiveIntegerRangeValidator(0, 3));
++        VALIDATORS.put("avium_mini_default_scale", new InclusiveIntegerRangeValidator(70, 130));
+         VALIDATORS.put(
+                 System.STAY_ON_WHILE_PLUGGED_IN,
+                 value -> {
+diff --git a/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java b/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
+index 1401fecca..69f17b188 100644
+--- a/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
++++ b/packages/SettingsProvider/src/com/android/providers/settings/DatabaseHelper.java
+@@ -2026,10 +2026,8 @@ class DatabaseHelper extends SQLiteOpenHelper {
+                     AudioManager.STREAM_RING);
+             loadSetting(stmt, Settings.System.VOLUME_SYSTEM,
+                     AudioSystem.getDefaultStreamVolume(AudioManager.STREAM_SYSTEM));
+-            loadSetting(
+-                    stmt,
+-                    Settings.System.VOLUME_VOICE,
+-                    AudioSystem.getDefaultStreamVolume(AudioManager.STREAM_VOICE_CALL));
++            loadVolumeSetting(db, stmt, Settings.System.VOLUME_VOICE,
++                    AudioManager.STREAM_VOICE_CALL);
+             loadVolumeSetting(db, stmt, Settings.System.VOLUME_ALARM,
+                     AudioManager.STREAM_ALARM);
+             loadVolumeSetting(db, stmt, Settings.System.VOLUME_NOTIFICATION,
+diff --git a/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java b/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
+index 9035123c8..7c1a220dc 100644
+--- a/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
++++ b/packages/SettingsProvider/src/com/android/providers/settings/SettingsProvider.java
+@@ -454,7 +454,7 @@ public class SettingsProvider extends ContentProvider {
+                     throw new SecurityException("Audio volume range requires system UID");
+                 }
+                 boolean allowed = false;
+-                for (String base : new String[] {Settings.System.VOLUME_MUSIC,
++                for (String base : new String[] {Settings.System.VOLUME_VOICE, Settings.System.VOLUME_MUSIC,
+                         Settings.System.VOLUME_RING, Settings.System.VOLUME_NOTIFICATION,
+                         Settings.System.VOLUME_ALARM, Settings.System.VOLUME_ACCESSIBILITY,
+                         Settings.System.VOLUME_ASSISTANT}) {
+diff --git a/services/core/java/com/android/server/audio/AudioService.java b/services/core/java/com/android/server/audio/AudioService.java
+index acf3fbd3f..77888d328 100644
+--- a/services/core/java/com/android/server/audio/AudioService.java
++++ b/services/core/java/com/android/server/audio/AudioService.java
+@@ -646,10 +646,11 @@ public class AudioService extends IAudioService.Stub
+ 
+     private SettingsObserver mSettingsObserver;
+ 
+-    // These preferences describe UI ranges; protocol-specific call/SCO ranges stay native.
++    // UI ranges are customizable; Bluetooth call curves retain their native protocol range.
+     private static final int[] CUSTOM_VOLUME_STREAMS = {
+             AudioSystem.STREAM_MUSIC, AudioSystem.STREAM_RING,
+-            AudioSystem.STREAM_NOTIFICATION, AudioSystem.STREAM_ALARM};
++            AudioSystem.STREAM_NOTIFICATION, AudioSystem.STREAM_ALARM,
++            AudioSystem.STREAM_VOICE_CALL};
+     private int[] mLegacyVolumeMax;
+     private int[] mLegacyVolumeDefault;
+     private boolean mCustomVolumeSteps;
+@@ -2605,7 +2606,9 @@ public class AudioService extends IAudioService.Stub
+                 continue;
+             }
+             int result;
+-            if (volumeGroupManagementUpdate()) {
++            if (streamType == AudioSystem.STREAM_VOICE_CALL && usesCustomVolumeSteps(streamType)) {
++                result = streamState.updateIndexFactorsAndGetStatus();
++            } else if (volumeGroupManagementUpdate()) {
+                 int groupId = getVolumeGroupForStreamType(streamType);
+                 result = initMinMaxForVolumeGroup(groupId, MIN_STREAM_VOLUME[streamType],
+                         MAX_STREAM_VOLUME[streamType], /* logEvent= */ false);
+@@ -4466,7 +4469,9 @@ public class AudioService extends IAudioService.Stub
+             }
+         } else {
+             // convert one UI step (+/-1) into a number of internal units on the stream alias
+-            step = rescaleStep((int) (10 * streamState.getIndexStepFactor()), streamType,
++            step = rescaleStep((int) (10 * (streamTypeAlias == AudioSystem.STREAM_VOICE_CALL
++                    && usesCustomVolumeSteps(streamTypeAlias) ? 1f
++                    : streamState.getIndexStepFactor())), streamType,
+                     streamTypeAlias);
+         }
+ 
+@@ -4711,8 +4716,16 @@ public class AudioService extends IAudioService.Stub
+                 int haIndex;
+                 final VolumeStreamState vss = getVssForStreamOrDefault(streamType);
+                 synchronized (mVolumeStateLock) {
+-                    haIndex = (int) (vss.getMinIndex() + (newIndex - vss.getMinIndex())
+-                            / vss.getIndexStepFactor());
++                    if (streamType == AudioSystem.STREAM_VOICE_CALL && usesCustomVolumeSteps(streamType)) {
++                        // BtHelper consumes whole native steps (index / 10). Round
++                        // there once, rather than truncating a floating endpoint twice.
++                        haIndex = newIndex == 0 ? 0 : Math.round((vss.getMinIndex()
++                                + (Math.max(vss.getMinIndex(), newIndex) - vss.getMinIndex())
++                                / vss.getIndexStepFactor()) / 10f) * 10;
++                    } else {
++                        haIndex = (int) (vss.getMinIndex() + (newIndex - vss.getMinIndex())
++                                / vss.getIndexStepFactor());
++                    }
+                 }
+                 mDeviceBroker.postSetHearingAidVolumeIndex(haIndex, streamType);
+                 volumeHandled = true;
+@@ -9757,8 +9770,9 @@ public class AudioService extends IAudioService.Stub
+                         return;
+                     }
+ 
+-                    float stepFactor = getVssForStreamOrDefault(
+-                            mPublicStreamType).getIndexStepFactor();
++                    float stepFactor = mPublicStreamType == AudioSystem.STREAM_VOICE_CALL
++                            && usesCustomVolumeSteps(mPublicStreamType) ? 1f
++                            : getVssForStreamOrDefault(mPublicStreamType).getIndexStepFactor();
+                     switch (direction) {
+                         case AudioManager.ADJUST_TOGGLE_MUTE: {
+                             // Note: If muted by volume 0, unmute will restore volume 0.
+@@ -9865,8 +9879,18 @@ public class AudioService extends IAudioService.Stub
+                 index = 1;
+             }
+ 
+-            index = (int) (mIndexMin + (index - mIndexMin)
+-                    / getVssForStreamOrDefault(mPublicStreamType).getIndexStepFactor());
++            final VolumeStreamState stream = getVssForStreamOrDefault(mPublicStreamType);
++            if (mPublicStreamType == AudioSystem.STREAM_VOICE_CALL
++                    && usesCustomVolumeSteps(mPublicStreamType)) {
++                final boolean streamMuted = isVssMuteBijective(mPublicStreamType) && stream.isFullyMuted();
++                if (index != 0) index = Math.round(mIndexMin + (index - mIndexMin)
++                        / stream.getIndexStepFactor());
++                // Enforce the SCO nonzero contract after quantization as well. An
++                // explicit stream mute still reaches native as zero (or its mute bit).
++                if (isStreamBluetoothSco(mPublicStreamType) && index == 0 && !streamMuted) index = 1;
++            } else {
++                index = (int) (mIndexMin + (index - mIndexMin) / stream.getIndexStepFactor());
++            }
+ 
+             if (DEBUG_VOL) {
+                 Log.d(TAG, "setVolumeIndexInt(" + mAudioVolumeGroup.getId() + ", " + index + ", "
+@@ -10251,11 +10275,34 @@ public class AudioService extends IAudioService.Stub
+         }
+ 
+         public void updateIndexFactors() {
++            updateIndexFactorsAndGetStatus();
++        }
++
++        private int updateIndexFactorsAndGetStatus() {
+             // index values sent to APM are in the stream type SDK range, not *10
+             int indexMinVolCurve = MIN_STREAM_VOLUME[mStreamType];
+             int indexMaxVolCurve = MAX_STREAM_VOLUME[mStreamType];
+             synchronized (this) {
+-                if (mStreamType == AudioSystem.STREAM_VOICE_CALL) {
++                if (mStreamType == AudioSystem.STREAM_VOICE_CALL && usesCustomVolumeSteps(mStreamType)) {
++                    // Keep public APIs and persisted call indices in the chosen UI range.
++                    // Only the native curve uses SCO's protocol-sized range.
++                    mIndexMax = MAX_STREAM_VOLUME[mStreamType] * 10;
++                    final boolean sco = isStreamBluetoothSco(mStreamType);
++                    final boolean sharedBtRange = isStreamBluetoothComm(mStreamType)
++                            && (equalScoLeaVcIndexRange() || equalScoHaVcIndexRange());
++                    mIndexMin = (sco ? MIN_STREAM_VOLUME[AudioSystem.STREAM_BLUETOOTH_SCO]
++                            : MIN_STREAM_VOLUME[mStreamType]) * 10;
++                    indexMinVolCurve = mIndexMin / 10;
++                    indexMaxVolCurve = sco || sharedBtRange
++                            ? MAX_STREAM_VOLUME[AudioSystem.STREAM_BLUETOOTH_SCO]
++                            : MAX_STREAM_VOLUME[mStreamType];
++                    mIndexStepFactor = VolumeStepPolicy.callIndexFactor(
++                            mIndexMax / 10, indexMinVolCurve, indexMaxVolCurve);
++                    if (mVolumeGroupState != null) {
++                        mVolumeGroupState.mIndexMin = mIndexMin / 10;
++                    }
++                    mIndexMinNoPerm = mIndexMin;
++                } else if (mStreamType == AudioSystem.STREAM_VOICE_CALL) {
+                     if (MAX_STREAM_VOLUME[AudioSystem.STREAM_BLUETOOTH_SCO]
+                             > MAX_STREAM_VOLUME[mStreamType]) {
+                         mIndexMax = MAX_STREAM_VOLUME[AudioSystem.STREAM_BLUETOOTH_SCO] * 10;
+@@ -10334,6 +10381,7 @@ public class AudioService extends IAudioService.Stub
+                 sendMsg(mAudioHandler, MSG_REINIT_VOLUMES, SENDMSG_NOOP, 0, 0,
+                         "updateIndexFactors()" /*obj*/, 2 * INDICATE_SYSTEM_READY_RETRY_DELAY_MS);
+             }
++            return status;
+         }
+ 
+         /**
+diff --git a/services/core/java/com/android/server/audio/VolumeStepPolicy.java b/services/core/java/com/android/server/audio/VolumeStepPolicy.java
+index 0a6ca2170..f52bc33c8 100644
+--- a/services/core/java/com/android/server/audio/VolumeStepPolicy.java
++++ b/services/core/java/com/android/server/audio/VolumeStepPolicy.java
+@@ -37,6 +37,14 @@ final class VolumeStepPolicy {
+         return !roundDown && newMin == 0 ? Math.max(1, result) : result;
+     }
+ 
++    /** Translate chosen call UI units to a route's native range without changing that range. */
++    static float callIndexFactor(int uiMax, int nativeMin, int nativeMax) {
++        if (!isValidSteps(uiMax) || nativeMin < 0 || nativeMax <= nativeMin || uiMax <= nativeMin) {
++            throw new IllegalArgumentException("Invalid call range");
++        }
++        return (float) (uiMax - nativeMin) / (nativeMax - nativeMin);
++    }
++
+     /** A failed or unknown metadata value must not become a divisor or amplify arbitrarily. */
+     static int persistedMax(int value, int legacyMax) {
+         return isValidSteps(value) || value == legacyMax ? value : legacyMax;
+diff --git a/services/core/java/com/android/server/wm/DimmerWindow.java b/services/core/java/com/android/server/wm/DimmerWindow.java
+index 86c9b7e6b..c58edfb5f 100644
+--- a/services/core/java/com/android/server/wm/DimmerWindow.java
++++ b/services/core/java/com/android/server/wm/DimmerWindow.java
+@@ -1,27 +1,11 @@
+ /*
+  * Copyright (C) 2023-2024 The Nameless-AOSP Project
+  * Copyright (C) 2026 The AviumUI Project
+- * Copyright (C) 2026 The RisingOS Revived Project
+  * SPDX-License-Identifier: Apache-2.0
+  */
+-
+ package com.android.server.wm;
+ 
+-import static android.app.WindowConfiguration.WINDOWING_MODE_PINNED_WINDOW_EXT;
+-import static android.content.pm.ActivityInfo.CONFIG_DENSITY;
+-import static android.content.pm.ActivityInfo.CONFIG_ORIENTATION;
+-import static android.view.View.SYSTEM_UI_FLAG_FULLSCREEN;
+ import static android.view.WindowManager.LayoutParams.TYPE_MINI_WINDOW_DIMMER;
+-
+-import static com.android.server.wm.PopUpWindowController.MOVE_TO_BACK_TOUCH_OUTSIDE;
+-
+-import static org.rising.DebugConstants.DEBUG_POP_UP;
+-import static org.rising.view.PopUpViewManager.TAP_ACTION_EXIT;
+-import static org.rising.view.PopUpViewManager.TAP_ACTION_PIN_WINDOW;
+-
+-import android.animation.Animator;
+-import android.animation.AnimatorListenerAdapter;
+-import android.animation.ValueAnimator;
+ import android.app.ActivityThread;
+ import android.content.Context;
+ import android.content.res.Configuration;
+@@ -31,403 +15,231 @@ import android.graphics.Rect;
+ import android.graphics.RectF;
+ import android.graphics.Region;
+ import android.os.Handler;
+-import android.os.Looper;
+-import android.util.Slog;
+-import android.view.GestureDetector;
+ import android.view.Gravity;
+ import android.view.MotionEvent;
+ import android.view.View;
++import android.view.ViewTreeObserver;
+ import android.view.WindowManager;
+ import android.view.WindowManager.LayoutParams;
+-import android.view.animation.PathInterpolator;
+-
++import android.util.Slog;
+ import com.android.server.UiThread;
++import java.util.ArrayList;
++import java.util.List;
++import java.util.concurrent.ConcurrentHashMap;
+ 
+-/**
+- * Dimmer window for Mini Window mode.
+- * Shows a dimmed overlay with an edge bar for dragging.
+- * Single/double tap on dimmer area can switch to Pinned Window mode or exit.
+- */
++/** Transparent system controls. App content and background touches pass through. */
+ class DimmerWindow {
+-
+-    private static final String TAG = "DimmerWindow";
+     static final String WIN_TITLE = "MiniWindowDimmer";
+-
+-    private static final long FADE_IN_ANIMATION_DELAY_MS = 150L;
+-    private static final long FADE_IN_ANIMATION_DURATION_MS = 300L;
+-
+-    private static final float WIN_DIM_AMOUNT = 0.4f;
+-
+-    private final Context mUiContext = ActivityThread.currentActivityThread().getSystemUiContext();
++    private static final String TAG = WIN_TITLE;
++    private static final DimmerWindow INSTANCE = new DimmerWindow();
++    static DimmerWindow getInstance() { return INSTANCE; }
++    private final Context mContext = ActivityThread.currentActivityThread().getSystemUiContext();
+     private final Handler mUiHandler = new Handler(UiThread.getHandler().getLooper());
+-    private final MiniWindowEdgeBarHelper mEdgeBarHelper = new MiniWindowEdgeBarHelper();
+-    private final LayoutParams mWindowParams = new LayoutParams();
+-
+-    private final ValueAnimator mFadeInAnimator;
+-
+-    private Configuration mOldConfig;
+-    private DimView mDimView;
+-    private Task mLastDimmerTask;
++    private final ConcurrentHashMap<Task, MiniWindowEdgeBarHelper> mControls = new ConcurrentHashMap<>();
++    // Immutable published task order, back to front. Mutations originate under the WM lock.
++    private volatile List<Task> mTasks = List.of();
++    private volatile Task mLastDimmerTask;
++    private volatile int mGeneration;
++    private DimView mView;
+     private WindowManager mWindowManager;
+-
+-    private boolean mIsWindowAdded = false;
+-    private boolean mShowing = false;
+-    private boolean mSingleTapOnly = false;
+-
+-    private static class InstanceHolder {
+-        private static final DimmerWindow INSTANCE = new DimmerWindow();
+-    }
+-
+-    static DimmerWindow getInstance() {
+-        return InstanceHolder.INSTANCE;
++    private boolean mAdded;
++    private DimmerWindow() {}
++
++    Task getTask() { return mLastDimmerTask; }
++
++    void setTask(Task focused) {
++        final ArrayList<Task> tasks = TopActivityRecorder.getInstance().getMiniWindowTasks();
++        final Task previous = mLastDimmerTask;
++        mLastDimmerTask = tasks.contains(focused) ? focused
++                : tasks.isEmpty() ? null : tasks.get(tasks.size() - 1);
++        mTasks = List.copyOf(tasks);
++        // Called by the task registry under the WM lock. Rebind the controls layer
++        // even when focused-app identity did not change (for example, top removal).
++        final Task target = mLastDimmerTask;
++        if (target != previous && target != null && target.getDisplayContent() != null) {
++            target.getDisplayContent().assignWindowLayers(false);
++        }
++        final int generation = ++mGeneration;
++        mUiHandler.post(() -> {
++            if (generation != mGeneration) return;
++            reconcileControls();
++        });
+     }
+ 
+-    private DimmerWindow() {
+-        mFadeInAnimator = ValueAnimator.ofFloat(0.0f, 1.0f);
+-        mFadeInAnimator.setInterpolator(new PathInterpolator(0.2f, 0.0f, 0.0f, 1.0f));
+-        mFadeInAnimator.addUpdateListener(valueAnimator -> {
+-            if (mDimView != null) {
+-                mDimView.setAlpha((float) valueAnimator.getAnimatedValue());
++    private void reconcileControls() {
++        final List<Task> tasks = mTasks;
++        for (Task task : new ArrayList<>(mControls.keySet())) {
++            if (!tasks.contains(task)) {
++                final MiniWindowEdgeBarHelper old = mControls.remove(task);
++                if (old != null) old.setTask(null);
+             }
+-        });
+-        mFadeInAnimator.addListener(new AnimatorListenerAdapter() {
+-            @Override
+-            public void onAnimationEnd(Animator animation) {
+-                if (mDimView != null) {
+-                    mDimView.setAlpha(1.0f);
+-                }
++        }
++        if (tasks.isEmpty()) {
++            if (mAdded && mView != null) {
++                mWindowManager.removeView(mView);
++                mAdded = false;
+             }
+-        });
+-        mFadeInAnimator.setDuration(FADE_IN_ANIMATION_DURATION_MS);
+-        mFadeInAnimator.setStartDelay(FADE_IN_ANIMATION_DELAY_MS);
+-    }
+-
+-    private class DimView extends View {
+-
+-        private final Region mEdgeTouchExcludeRegion;
+-        private final GestureDetector mGestureDetector;
+-
+-        DimView(Context context) {
+-            super(context);
+-            mEdgeBarHelper.setUp(this);
+-            mEdgeTouchExcludeRegion = new Region();
+-            mOldConfig = new Configuration(context.getResources().getConfiguration());
+-            mGestureDetector = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
+-                @Override
+-                public boolean onSingleTapUp(MotionEvent event) {
+-                    if (!mSingleTapOnly) {
+-                        return true;
+-                    }
+-                    if (DEBUG_POP_UP) {
+-                        Slog.d(TAG, "onSingleTapUp: event=" + event);
+-                    }
+-                    if (!getEdgeBarBounds().contains(event.getX(), event.getY())) {
+-                        switch (PopUpSettingsConfig.getInstance().getSingleTapAction()) {
+-                            case TAP_ACTION_PIN_WINDOW:
+-                                enterPinnedWindowingMode();
+-                                break;
+-                            case TAP_ACTION_EXIT:
+-                                moveActivityTaskToBack();
+-                                break;
+-                        }
+-                    }
+-                    return true;
+-                }
+-
+-                @Override
+-                public boolean onSingleTapConfirmed(MotionEvent event) {
+-                    if (mSingleTapOnly) {
+-                        return true;
+-                    }
+-                    if (DEBUG_POP_UP) {
+-                        Slog.d(TAG, "onSingleTapConfirmed: event=" + event);
+-                    }
+-                    if (!getEdgeBarBounds().contains(event.getX(), event.getY())) {
+-                        switch (PopUpSettingsConfig.getInstance().getSingleTapAction()) {
+-                            case TAP_ACTION_PIN_WINDOW:
+-                                enterPinnedWindowingMode();
+-                                break;
+-                            case TAP_ACTION_EXIT:
+-                                moveActivityTaskToBack();
+-                                break;
+-                        }
+-                    }
+-                    return true;
+-                }
+-
+-                @Override
+-                public boolean onDoubleTap(MotionEvent event) {
+-                    if (mSingleTapOnly) {
+-                        return true;
+-                    }
+-                    if (DEBUG_POP_UP) {
+-                        Slog.d(TAG, "onDoubleTap: event=" + event);
+-                    }
+-                    if (!getEdgeBarBounds().contains(event.getX(), event.getY())) {
+-                        switch (PopUpSettingsConfig.getInstance().getDoubleTapAction()) {
+-                            case TAP_ACTION_PIN_WINDOW:
+-                                enterPinnedWindowingMode();
+-                                break;
+-                            case TAP_ACTION_EXIT:
+-                                moveActivityTaskToBack();
+-                                break;
+-                        }
+-                    }
+-                    return true;
+-                }
+-
+-                @Override
+-                public boolean onScroll(MotionEvent e1, MotionEvent e2, float distanceX, float distanceY) {
+-                    return mEdgeBarHelper.onScroll(e1, e2, distanceX, distanceY);
+-                }
+-            });
+-            mGestureDetector.setIsLongpressEnabled(false);
++            mView = null;
++            return;
+         }
+-
+-        @Override
+-        public boolean onTouchEvent(MotionEvent event) {
+-            boolean handled = mEdgeBarHelper.onTouchEvent(event);
+-            if (!handled) {
+-                handled = mGestureDetector.onTouchEvent(event);
++        if (mView == null) mView = new DimView(mContext);
++        for (Task task : tasks) {
++            if (!mControls.containsKey(task)) {
++                final MiniWindowEdgeBarHelper helper = new MiniWindowEdgeBarHelper();
++                helper.setUp(mView);
++                helper.setTask(task);
++                helper.onVisibilityChanged(View.VISIBLE);
++                mControls.put(task, helper);
+             }
+-            return handled || super.onTouchEvent(event);
+         }
+-
+-        @Override
+-        protected void onVisibilityChanged(View changedView, int visibility) {
+-            super.onVisibilityChanged(changedView, visibility);
+-            if (changedView == this) {
+-                mEdgeBarHelper.onVisibilityChanged(visibility);
++        if (!mAdded) {
++            if (mWindowManager == null) mWindowManager = mContext.getSystemService(WindowManager.class);
++            final LayoutParams params = new LayoutParams();
++            params.type = TYPE_MINI_WINDOW_DIMMER;
++            params.format = PixelFormat.TRANSLUCENT;
++            params.flags = LayoutParams.FLAG_NOT_FOCUSABLE | LayoutParams.FLAG_NOT_TOUCH_MODAL
++                    | LayoutParams.FLAG_FULLSCREEN | LayoutParams.FLAG_LAYOUT_IN_SCREEN;
++            params.privateFlags = LayoutParams.SYSTEM_FLAG_SHOW_FOR_ALL_USERS;
++            params.layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
++            params.setFitInsetsTypes(0);
++            params.gravity = Gravity.LEFT | Gravity.TOP;
++            params.width = LayoutParams.MATCH_PARENT; params.height = LayoutParams.MATCH_PARENT;
++            params.setTitle(WIN_TITLE);
++            try { mWindowManager.addView(mView, params); mAdded = true; }
++            catch (RuntimeException e) { Slog.e(TAG, "Unable to attach mini controls", e); }
++        }
++        mView.setVisibility(View.VISIBLE);
++        onResizeChanged();
++    }
++
++    private Region visibleControls(Task task, List<Task> order) {
++        final Region region = new Region();
++        final MiniWindowEdgeBarHelper helper = mControls.get(task);
++        if (helper == null) return region;
++        helper.addTouchableRegion(region);
++        final int index = order.indexOf(task);
++        // A lower window's controls must not capture taps through a window above it.
++        for (int i = index + 1; i < order.size(); i++) {
++            final MiniWindowEdgeBarHelper higher = mControls.get(order.get(i));
++            if (higher != null) region.op(higher.getWindowBounds(), Region.Op.DIFFERENCE);
++        }
++        return region;
++    }
++
++    private class DimView extends View implements ViewTreeObserver.OnComputeInternalInsetsListener {
++        private MiniWindowEdgeBarHelper mTouchOwner;
++        DimView(Context context) { super(context); setWillNotDraw(false); }
++        @Override protected void onAttachedToWindow() {
++            super.onAttachedToWindow(); getViewTreeObserver().addOnComputeInternalInsetsListener(this);
++        }
++        @Override protected void onDetachedFromWindow() {
++            getViewTreeObserver().removeOnComputeInternalInsetsListener(this);
++            mTouchOwner = null; super.onDetachedFromWindow();
++        }
++        @Override public void onComputeInternalInsets(ViewTreeObserver.InternalInsetsInfo info) {
++            info.setTouchableInsets(ViewTreeObserver.InternalInsetsInfo.TOUCHABLE_INSETS_REGION);
++            info.touchableRegion.setEmpty();
++            final List<Task> order = mTasks;
++            for (Task task : order) info.touchableRegion.op(visibleControls(task, order), Region.Op.UNION);
++            info.touchableRegion.op(0, 0, getWidth(), getHeight(), Region.Op.INTERSECT);
++        }
++        @Override protected void onVisibilityChanged(View changed, int visibility) {
++            super.onVisibilityChanged(changed, visibility);
++            if (changed == this) {
++                for (MiniWindowEdgeBarHelper helper : mControls.values()) helper.onVisibilityChanged(visibility);
+             }
+         }
+-
+-        @Override
+-        protected void onConfigurationChanged(Configuration newConfig) {
+-            super.onConfigurationChanged(newConfig);
+-            if ((newConfig.diff(mOldConfig) & CONFIG_DENSITY) != 0) {
+-                onDensityChanged();
+-            } else if ((newConfig.diff(mOldConfig) & CONFIG_ORIENTATION) != 0) {
+-                mEdgeBarHelper.onOrientationChanged();
++        @Override protected void onConfigurationChanged(Configuration config) {
++            super.onConfigurationChanged(config);
++            for (MiniWindowEdgeBarHelper helper : mControls.values()) {
++                helper.onOrientationChanged(); helper.updateResources(); helper.onResizeChanged();
+             }
+-            mOldConfig.setTo(newConfig);
+         }
+-
+-        @Override
+-        protected void onDraw(Canvas canvas) {
++        @Override protected void onDraw(Canvas canvas) {
+             super.onDraw(canvas);
+-            mEdgeBarHelper.onDraw(canvas);
+-        }
+-    }
+-
+-    Task getTask() {
+-        return mLastDimmerTask;
+-    }
+-
+-    void setTask(Task task) {
+-        if (DEBUG_POP_UP) {
+-            Slog.d(TAG, "setTask: " + (task != null ? task : "null"));
+-        }
+-        if (mLastDimmerTask == task) {
+-            if (task != null && mIsWindowAdded && !mShowing) {
+-                updateWindowState(true);
+-                mEdgeBarHelper.onResizeChanged();
++            final List<Task> order = mTasks;
++            for (Task task : order) {
++                final MiniWindowEdgeBarHelper helper = mControls.get(task);
++                if (helper == null) continue;
++                final int save = canvas.save();
++                final int index = order.indexOf(task);
++                for (int i = index + 1; i < order.size(); i++) {
++                    final MiniWindowEdgeBarHelper higher = mControls.get(order.get(i));
++                    if (higher != null) canvas.clipOutRect(higher.getWindowBounds());
++                }
++                helper.onDraw(canvas); canvas.restoreToCount(save);
+             }
+-            return;
+         }
+-        if (mIsWindowAdded && mLastDimmerTask != null && task != null) {
+-            removeDimmerWin();
++        @Override public boolean onTouchEvent(MotionEvent event) {
++            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
++                mTouchOwner = null;
++                final List<Task> order = mTasks;
++                for (int i = order.size() - 1; i >= 0; i--) {
++                    final Task task = order.get(i);
++                    if (visibleControls(task, order).contains((int) event.getX(), (int) event.getY())) {
++                        mTouchOwner = mControls.get(task);
++                        PopUpWindowController.getInstance().activateMiniWindowFromTouch(task);
++                        break;
++                    }
++                }
++            }
++            if (mTouchOwner == null) return false;
++            mTouchOwner.onTouchEvent(event);
++            if (event.getActionMasked() == MotionEvent.ACTION_UP
++                    || event.getActionMasked() == MotionEvent.ACTION_CANCEL) mTouchOwner = null;
++            return true;
+         }
+-        mLastDimmerTask = task;
+-        mEdgeBarHelper.setTask(mLastDimmerTask);
+-        updateWindowState(task != null);
+     }
+ 
+-    private void removeDimmerWin() {
+-        if (getWindowManager() == null || mDimView == null || !mIsWindowAdded) {
+-            return;
+-        }
+-        try {
+-            mWindowManager.removeView(mDimView);
+-            mIsWindowAdded = false;
+-            mShowing = false;
+-            mDimView = null;
+-        } catch (Exception e) {
+-            Slog.e(TAG, "removeDimmerWin: failed to remove dimmer window", e);
++    Task findTaskAtPoint(int x, int y) {
++        final List<Task> tasks = mTasks;
++        for (int i = tasks.size() - 1; i >= 0; i--) {
++            final Task task = tasks.get(i);
++            if (!task.isAttached() || !task.isVisibleRequested()
++                    || !task.getWindowConfiguration().isMiniExtWindowMode()
++                    || PopUpWindowController.getInstance().isPopUpTaskExiting(task)) continue;
++            final TaskWindowSurfaceInfo info = task.mWindowContainerExt.getTaskWindowSurfaceInfo();
++            if (info != null && info.getTaskWindowSurfaceBounds().contains(x, y)) return task;
++            if (visibleControls(task, tasks).contains(x, y)) return task;
+         }
++        return null;
+     }
+-
+     RectF getEdgeBarBounds() {
+-        return mEdgeBarHelper.getBarTouchBounds();
+-    }
+-
+-    boolean canEnterPinnedWindowMode() {
+-        if (mLastDimmerTask == null) {
+-            return false;
+-        }
+-        final Task rootTask = mLastDimmerTask.getRootTask();
+-        if (rootTask == null) {
+-            return false;
+-        }
+-        return rootTask.getWindowConfiguration().isMiniExtWindowMode();
++        final Task task = mLastDimmerTask;
++        final MiniWindowEdgeBarHelper helper = task != null ? mControls.get(task) : null;
++        return helper != null ? helper.getBarTouchBounds() : new RectF();
+     }
+-
++    boolean canEnterPinnedWindowMode() { return mLastDimmerTask != null; }
+     boolean enterPinnedWindowingMode() {
+-        if (mLastDimmerTask == null) {
+-            return false;
+-        }
+-        synchronized (mLastDimmerTask.mAtmService.mGlobalLock) {
+-            final Task rootTask = mLastDimmerTask.getRootTask();
+-            if (rootTask == null) {
+-                return false;
+-            }
+-            if (!rootTask.getWindowConfiguration().isMiniExtWindowMode()) {
+-                return false;
+-            }
+-            if (DEBUG_POP_UP) {
+-                Slog.d(TAG, "enterPinnedWindowingMode: task=" + rootTask);
+-            }
+-            PopUpWindowController.getInstance().enterPinnedWindowingModeFromDimmer(rootTask);
+-            return true;
+-        }
++        final Task task = mLastDimmerTask;
++        if (task == null) return false;
++        PopUpWindowController.getInstance().enterPinnedWindowingModeFromDimmer(task); return true;
+     }
+-
+     void moveActivityTaskToBack() {
+-        if (mLastDimmerTask == null) {
+-            return;
+-        }
+-        PopUpWindowController.getInstance().moveActivityTaskToBack(
+-                mLastDimmerTask, MOVE_TO_BACK_TOUCH_OUTSIDE);
+-    }
+-
+-    private void updateWindowState(boolean show) {
+-        mUiHandler.post(() -> {
+-            if (show) {
+-                if (!mIsWindowAdded) {
+-                    addDimmerWin();
+-                } else {
+-                    updateDimmerWin(true);
+-                }
+-            } else {
+-                updateDimmerWin(false);
+-            }
+-        });
++        final Task task = mLastDimmerTask;
++        if (task != null) PopUpWindowController.getInstance().moveActivityTaskToBack(task,
++                PopUpWindowController.MOVE_TO_BACK_TOUCH_OUTSIDE);
+     }
+-
+-    void setSingleTapOnly(boolean singleTapOnly) {
+-        mSingleTapOnly = singleTapOnly;
++    void onDragResizeChanged(Task task, float scale, Rect bounds, boolean landscape) {
++        final MiniWindowEdgeBarHelper helper = mControls.get(task);
++        if (helper != null) helper.onDragResizeChanged(scale, bounds, landscape);
+     }
+-
+-    void onDensityChanged() {
+-        mEdgeBarHelper.updateResources();
+-        PopUpWindowController.getInstance().findAndExitAllPopUp();
+-    }
+-
+-    void onDragResizeChanged(Task task, float scale, Rect taskWindowSurfaceBound,
+-            boolean isLandscape) {
+-        // Animations from another task must not move the current dimmer's handle.
+-        if (task == null || task != mLastDimmerTask) {
+-            return;
+-        }
+-        mEdgeBarHelper.onDragResizeChanged(scale, taskWindowSurfaceBound, isLandscape);
+-    }
+-
+     void onResizeChanged() {
+-        mEdgeBarHelper.onResizeChanged();
++        for (MiniWindowEdgeBarHelper helper : mControls.values()) helper.onResizeChanged();
+     }
+-
+-    private void addDimmerWin() {
+-        if (getWindowManager() == null) {
+-            return;
+-        }
+-        mWindowParams.type = TYPE_MINI_WINDOW_DIMMER;
+-        mWindowParams.format = PixelFormat.RGBA_8888;
+-        mWindowParams.flags = LayoutParams.FLAG_DIM_BEHIND |
+-                              LayoutParams.FLAG_NOT_FOCUSABLE |
+-                              LayoutParams.FLAG_FULLSCREEN;
+-        mWindowParams.privateFlags = LayoutParams.SYSTEM_FLAG_SHOW_FOR_ALL_USERS;
+-        mWindowParams.layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+-        mWindowParams.setFitInsetsTypes(0);
+-        mWindowParams.dimAmount = WIN_DIM_AMOUNT;
+-        mWindowParams.gravity = Gravity.LEFT | Gravity.TOP;
+-        mWindowParams.x = 0;
+-        mWindowParams.y = 0;
+-        mWindowParams.setTitle(WIN_TITLE);
+-        mWindowParams.width = LayoutParams.FILL_PARENT;
+-        mWindowParams.height = LayoutParams.FILL_PARENT;
+-        mWindowParams.windowAnimations = 0;
+-
+-        mDimView = new DimView(mUiContext);
+-        mDimView.setAlpha(0.0f);
+-
+-        try {
+-            mWindowManager.addView(mDimView, mWindowParams);
+-            mIsWindowAdded = true;
+-            mShowing = true;
+-            mDimView.setSystemUiVisibility(SYSTEM_UI_FLAG_FULLSCREEN);
+-            mFadeInAnimator.start();
+-            if (DEBUG_POP_UP) {
+-                Slog.d(TAG, "addDimmerWin: dimmer window added");
+-            }
+-        } catch (Exception e) {
+-            Slog.e(TAG, "addDimmerWin: failed to add dimmer window", e);
+-        }
+-    }
+-
+-    private void updateDimmerWin(boolean show) {
+-        if (getWindowManager() == null || mDimView == null || mShowing == show) {
+-            return;
+-        }
+-        try {
+-            if (show) {
+-                mWindowParams.flags |= LayoutParams.FLAG_DIM_BEHIND;
+-            } else {
+-                mWindowParams.flags &= ~LayoutParams.FLAG_DIM_BEHIND;
+-            }
+-            mWindowManager.updateViewLayout(mDimView, mWindowParams);
+-            if (show) {
+-                mFadeInAnimator.start();
+-            } else {
+-                mFadeInAnimator.cancel();
+-                mDimView.setAlpha(0.0f);
+-            }
+-            mDimView.setVisibility(show ? View.VISIBLE : View.GONE);
+-            mShowing = show;
+-            if (DEBUG_POP_UP) {
+-                Slog.d(TAG, "updateDimmerWin: show=" + show);
++    void onControlsSettingsChanged() {
++        mUiHandler.post(() -> {
++            for (MiniWindowEdgeBarHelper helper : mControls.values()) {
++                helper.updateResources();
++                helper.onOrientationChanged();
+             }
+-        } catch (Exception e) {
+-            Slog.e(TAG, "updateDimmerWin: failed to update dimmer window", e);
+-        }
+-    }
+-
+-    private WindowManager getWindowManager() {
+-        if (mWindowManager == null) {
+-            mWindowManager = mUiContext.getSystemService(WindowManager.class);
+-        }
+-        return mWindowManager;
+-    }
+-
+-    void hide() {
+-        updateWindowState(false);
+-    }
+-
+-    void notifyFocusChanged() {
+-        if (DEBUG_POP_UP) {
+-            Slog.d(TAG, "notifyFocusChanged");
+-        }
+-    }
+-
+-    Rect getBounds() {
+-        if (mDimView != null) {
+-            return new Rect(mDimView.getLeft(), mDimView.getTop(),
+-                    mDimView.getRight(), mDimView.getBottom());
+-        }
+-        return new Rect();
+-    }
+-
+-    void hideMenu() {
+-        if (DEBUG_POP_UP) {
+-            Slog.d(TAG, "hideMenu");
+-        }
++            if (mView != null) { mView.requestLayout(); mView.invalidate(); }
++        });
+     }
++    void hide() { mUiHandler.post(() -> { if (mView != null) mView.setVisibility(View.GONE); }); }
++    void setSingleTapOnly(boolean value) {}
++    void notifyFocusChanged() { onResizeChanged(); }
++    void hideMenu() {}
++    Rect getBounds() { return mView != null ? new Rect(0, 0, mView.getWidth(), mView.getHeight()) : new Rect(); }
++    void onDensityChanged() { onControlsSettingsChanged(); }
+ }
+diff --git a/services/core/java/com/android/server/wm/MiniWindowControlPolicy.java b/services/core/java/com/android/server/wm/MiniWindowControlPolicy.java
+new file mode 100644
+index 000000000..3be4ceeb7
+--- /dev/null
++++ b/services/core/java/com/android/server/wm/MiniWindowControlPolicy.java
+@@ -0,0 +1,22 @@
++/*
++ * Copyright (C) 2026 The AviumUI Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.server.wm;
++
++/** Screen-space resize arithmetic; independent of app configuration and task bounds. */
++final class MiniWindowControlPolicy {
++    private MiniWindowControlPolicy() {}
++    static boolean left(int corner) { return corner == 0 || corner == 3; }
++    static boolean top(int corner) { return corner == 0 || corner == 1; }
++    static float resizeScale(float start, int width, int height, float dx, float dy, int corner) {
++        if (width <= 0 || height <= 0 || corner < 0 || corner > 3
++                || !Float.isFinite(start) || !Float.isFinite(dx) || !Float.isFinite(dy)) return start;
++        final float x = left(corner) ? -dx : dx;
++        final float y = top(corner) ? -dy : dy;
++        // Project onto the aspect-preserving diagonal instead of following one axis.
++        final double denominator = (double) width * width + (double) height * height;
++        final double ratio = 1d + ((double) x * width + (double) y * height) / denominator;
++        return (float) Math.max(0.35d, Math.min(1.3d, start * ratio));
++    }
++}
+diff --git a/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java b/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
+index d45111bbb..77461f126 100644
+--- a/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
++++ b/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
+@@ -13,6 +13,7 @@ import android.graphics.Paint;
+ import android.graphics.Point;
+ import android.graphics.Rect;
+ import android.graphics.RectF;
++import android.graphics.Region;
+ import android.view.MotionEvent;
+ import android.view.Surface;
+ import android.view.SurfaceControl;
+@@ -25,6 +26,7 @@ class MiniWindowEdgeBarHelper {
+     private static final int AXIS_NONE = 0;
+     private static final int AXIS_MOVE = 1;
+     private static final int AXIS_RESIZE = 2;
++    private static final int AXIS_CORNER = 3;
+     private static final int EXIT_NONE = 0;
+     private static final int EXIT_PINNED = 1;
+     private static final int EXIT_FULL = 2;
+@@ -34,6 +36,15 @@ class MiniWindowEdgeBarHelper {
+ 
+     private final RectF mBarBounds = new RectF();
+     private final RectF mBarTouchBounds = new RectF();
++    private final Rect mRenderedBounds = new Rect();
++    private final Rect mStartWindowBounds = new Rect();
++    private final RectF mResizeArcBounds = new RectF();
++    private final RectF mResizeTouchBounds = new RectF();
++    private Paint mResizePaint;
++    private int mResizeCorner;
++    private int mStartResizeCorner;
++    private boolean mCornerResized;
++
+     private final Point mStartCenterPos = new Point();
+     private final Rect mStartDisplayBounds = new Rect();
+     private Paint mPaint;
+@@ -116,8 +127,12 @@ class MiniWindowEdgeBarHelper {
+         final Task task = mTask;
+         if (task == null) return;
+         synchronized (task.mWmService.mGlobalLock) {
+-            if (mTask == task && !mBarBounds.isEmpty()) {
++            if (mTask == task && canManipulateTask() && !mBarBounds.isEmpty()) {
++                mPaint.setAlpha(PopUpSettingsConfig.getInstance().getNavigationAlpha());
+                 canvas.drawRoundRect(mBarBounds, mBarRadius, mBarRadius, mPaint);
++                mResizePaint.setAlpha(PopUpSettingsConfig.getInstance().getResizeAlpha());
++                final float[] starts = {180f, 270f, 0f, 90f};
++                canvas.drawArc(mResizeArcBounds, starts[mResizeCorner], 90f, false, mResizePaint);
+             }
+         }
+     }
+@@ -132,6 +147,7 @@ class MiniWindowEdgeBarHelper {
+         mConsumeGesture = false;
+         mDragAxis = AXIS_NONE;
+         mExitTarget = EXIT_NONE;
++        mCornerResized = false;
+     }
+ 
+     private boolean canManipulateTask() {
+@@ -141,10 +157,19 @@ class MiniWindowEdgeBarHelper {
+                 && !PopUpWindowController.getInstance().isPopUpTaskExiting(mTask);
+     }
+ 
++    private static boolean containsTouch(RectF bounds, float x, float y) {
++        return !bounds.isEmpty() && x >= Math.floor(bounds.left) && x < Math.ceil(bounds.right)
++                && y >= Math.floor(bounds.top) && y < Math.ceil(bounds.bottom);
++    }
++
+     private void handleActionDown(MotionEvent event) {
+         cancelGesture();
++        final boolean corner = containsTouch(mResizeTouchBounds, event.getRawX(), event.getRawY());
+         if (!mListening || mView == null || !canManipulateTask()
+-                || !mBarTouchBounds.contains(event.getRawX(), event.getRawY())) return;
++                || (!corner && !containsTouch(mBarTouchBounds, event.getRawX(), event.getRawY()))) return;
++        if (corner) mDragAxis = AXIS_CORNER;
++        mStartResizeCorner = mResizeCorner;
++        mStartWindowBounds.set(mRenderedBounds);
+         mGestureActive = mConsumeGesture = true;
+         mStartX = event.getRawX();
+         mStartY = event.getRawY();
+@@ -173,6 +198,25 @@ class MiniWindowEdgeBarHelper {
+         }
+         final float dx = event.getRawX() - mStartX;
+         final float dy = event.getRawY() - mStartY;
++        if (mDragAxis == AXIS_CORNER) {
++            if (Math.max(Math.abs(dx), Math.abs(dy)) <= mDragSlop && !mCornerResized) return;
++            mCornerResized = true;
++            final float requested = MiniWindowControlPolicy.resizeScale(mStartScale,
++                    mStartWindowBounds.width(), mStartWindowBounds.height(), dx, dy,
++                    mStartResizeCorner);
++            mTaskWindowSurfaceInfo.constrainMiniWindowGeometry(requested, mStartCenterPos);
++            final Rect size = mTaskWindowSurfaceInfo.getTaskWindowSurfaceBoundsOnDrag(display);
++            // Anchor the opposite corner; the shared safe-area constraint has final authority.
++            final int anchorX = MiniWindowControlPolicy.left(mStartResizeCorner)
++                    ? mStartWindowBounds.right : mStartWindowBounds.left;
++            final int anchorY = MiniWindowControlPolicy.top(mStartResizeCorner)
++                    ? mStartWindowBounds.bottom : mStartWindowBounds.top;
++            final Point center = new Point(
++                    anchorX + (MiniWindowControlPolicy.left(mStartResizeCorner) ? -1 : 1) * size.width() / 2,
++                    anchorY + (MiniWindowControlPolicy.top(mStartResizeCorner) ? -1 : 1) * size.height() / 2);
++            applyWindowGeometry(mTaskWindowSurfaceInfo.getWindowSurfaceScale(), center);
++            return;
++        }
+         if (mDragAxis == AXIS_NONE) {
+             if (Math.max(Math.abs(dx), Math.abs(dy)) <= mDragSlop) return;
+             // Lock the first deliberate direction until UP/CANCEL; diagonals cannot
+@@ -245,13 +289,17 @@ class MiniWindowEdgeBarHelper {
+                 handleActionMove(event);
+                 final boolean resized = mGestureActive && mDragAxis == AXIS_RESIZE;
+                 final int target = mExitTarget;
++                final boolean cornerResized = mGestureActive && mDragAxis == AXIS_CORNER && mCornerResized;
+                 // Invalidate queued drag frames before the final mode/bounds update.
+                 resetGestureState();
++                if (cornerResized && canManipulateTask()) {
++                    mTaskWindowSurfaceInfo.rememberUserMiniWindowScale();
++                }
+                 if (resized && canManipulateTask()) {
+                     if (target == EXIT_PINNED) {
+                         PopUpWindowController.getInstance().enterPinnedWindowingMode(mTask);
+                     } else if (target == EXIT_FULL) {
+-                        PopUpWindowController.getInstance().exitMiniWindowingMode();
++                        PopUpWindowController.getInstance().exitMiniWindowingMode(mTask);
+                     } else {
+                         restoreOriginalState(true);
+                     }
+@@ -281,8 +329,7 @@ class MiniWindowEdgeBarHelper {
+         final Point center = new Point(mStartCenterPos);
+         float scale = mStartScale;
+         if (!mStartDisplayBounds.isEmpty() && !display.equals(mStartDisplayBounds)) {
+-            scale = WindowResizingAlgorithm.getDefaultMiniWindowScale(
+-                    mTask.getConfiguration().orientation, mTask.mDisplayContent.getRotation());
++            scale = mTaskWindowSurfaceInfo.getPreferredMiniWindowScale();
+             center.x = display.left + Math.round((float)
+                     (center.x - mStartDisplayBounds.left) / mStartDisplayBounds.width()
+                     * display.width());
+@@ -328,6 +375,11 @@ class MiniWindowEdgeBarHelper {
+         mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+         mPaint.setColor(Color.parseColor("#FFF0F2F2"));
+         mPaint.setStyle(Paint.Style.FILL);
++        mResizePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
++        mResizePaint.setColor(Color.parseColor("#FFF0F2F2"));
++        mResizePaint.setStyle(Paint.Style.STROKE);
++        mResizePaint.setStrokeCap(Paint.Cap.ROUND);
++
+         mDragSlop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
+         onResizeChanged();
+     }
+@@ -336,12 +388,17 @@ class MiniWindowEdgeBarHelper {
+         final Task lockTask = mTask != null ? mTask : task;
+         if (lockTask == null) return;
+         synchronized (lockTask.mWmService.mGlobalLock) {
+-            cancelGesture();
++            // Ownership removal invalidates queued frames without restoring geometry on
++            // a task that may already be transitioning or leaving the control registry.
++            resetGestureState();
++            if (task == null) mListening = false;
+             mTask = task;
+             mTaskWindowSurfaceInfo = task == null ? null
+                     : task.mWindowContainerExt.getTaskWindowSurfaceInfo();
+             mBarBounds.setEmpty();
+             mBarTouchBounds.setEmpty();
++            mRenderedBounds.setEmpty();
++            mResizeTouchBounds.setEmpty();
+             onResizeChanged();
+         }
+     }
+@@ -356,12 +413,30 @@ class MiniWindowEdgeBarHelper {
+                 left + width, bounds.bottom + margin + height);
+         mBarTouchBounds.set(bounds.left, bounds.bottom, bounds.right,
+                 mBarBounds.bottom + margin * 4);
++        mRenderedBounds.set(bounds);
++        mResizeCorner = PopUpSettingsConfig.getInstance().getResizeCorner();
++        final float radius = Math.min(Math.min(bounds.width(), bounds.height()) / 4f,
++                Math.max(height * 4f, margin * 3f));
++        final float halfStroke = Math.max(1f, height) / 2f;
++        final float leftArc = MiniWindowControlPolicy.left(mResizeCorner)
++                ? bounds.left + halfStroke : bounds.right - radius * 2f - halfStroke;
++        final float topArc = MiniWindowControlPolicy.top(mResizeCorner)
++                ? bounds.top + halfStroke : bounds.bottom - radius * 2f - halfStroke;
++        mResizeArcBounds.set(leftArc, topArc, leftArc + radius * 2f, topArc + radius * 2f);
++        final float x = MiniWindowControlPolicy.left(mResizeCorner) ? bounds.left : bounds.right;
++        final float y = MiniWindowControlPolicy.top(mResizeCorner) ? bounds.top : bounds.bottom;
++        final float hit = Math.max(margin * 2f, height * 4f);
++        mResizeTouchBounds.set(x - hit, y - hit, x + hit, y + hit);
++        if (mResizePaint != null) mResizePaint.setStrokeWidth(Math.max(1f, height));
++        if (mView != null) mView.requestLayout();
+     }
+ 
+     private void updateBounds() {
+         if (!mListening || !canManipulateTask()) {
+             mBarBounds.setEmpty();
+             mBarTouchBounds.setEmpty();
++            mRenderedBounds.setEmpty();
++            mResizeTouchBounds.setEmpty();
+             return;
+         }
+         final Rect display = new Rect();
+@@ -370,6 +445,26 @@ class MiniWindowEdgeBarHelper {
+                 mTaskWindowSurfaceInfo.getTaskWindowSurfaceBoundsOnDrag(display), false);
+     }
+ 
++    Rect getWindowBounds() {
++        final Task task = mTask;
++        if (task == null) return new Rect();
++        synchronized (task.mWmService.mGlobalLock) {
++            return canManipulateTask() ? new Rect(mRenderedBounds) : new Rect();
++        }
++    }
++
++    void addTouchableRegion(Region result) {
++        final Task task = mTask;
++        if (task == null) return;
++        synchronized (task.mWmService.mGlobalLock) {
++            if (!mListening || !canManipulateTask()) return;
++            for (RectF box : new RectF[] {mBarTouchBounds, mResizeTouchBounds}) {
++                if (!box.isEmpty()) result.op((int) Math.floor(box.left), (int) Math.floor(box.top),
++                        (int) Math.ceil(box.right), (int) Math.ceil(box.bottom), Region.Op.UNION);
++            }
++        }
++    }
++
+     private Context getContext() {
+         return mView == null ? null : mView.getContext();
+     }
+diff --git a/services/core/java/com/android/server/wm/PopUpSettingsConfig.java b/services/core/java/com/android/server/wm/PopUpSettingsConfig.java
+index 18f5cb2d5..3218fc3c4 100644
+--- a/services/core/java/com/android/server/wm/PopUpSettingsConfig.java
++++ b/services/core/java/com/android/server/wm/PopUpSettingsConfig.java
+@@ -48,6 +48,29 @@ class PopUpSettingsConfig {
+ 
+     private int mSingleTapAction = DEFAULT_SINGLE_TAP_ACTION;
+     private int mDoubleTapAction = DEFAULT_DOUBLE_TAP_ACTION;
++    private volatile int mNavigationAlpha = 255;
++    private volatile int mResizeAlpha = 255;
++    private volatile int mResizeCorner = 2;
++    private volatile int mDefaultMiniScalePercent = 100;
++
++    int getNavigationAlpha() { return mNavigationAlpha; }
++    int getResizeAlpha() { return mResizeAlpha; }
++    int getResizeCorner() { return mResizeCorner; }
++    int getDefaultMiniScalePercent() { return mDefaultMiniScalePercent; }
++
++    private void updateControls() {
++        if (mContext == null) return;
++        mNavigationAlpha = Math.round(255f * (100 - PopUpSettingsHelper.getControlValue(
++                mContext, PopUpSettingsHelper.MINI_NAV_TRANSPARENCY, 0, 0, 100)) / 100f);
++        mResizeAlpha = Math.round(255f * (100 - PopUpSettingsHelper.getControlValue(
++                mContext, PopUpSettingsHelper.MINI_RESIZE_TRANSPARENCY, 0, 0, 100)) / 100f);
++        mResizeCorner = PopUpSettingsHelper.getControlValue(mContext,
++                PopUpSettingsHelper.MINI_RESIZE_CORNER, 2, 0, 3);
++        mDefaultMiniScalePercent = PopUpSettingsHelper.getControlValue(mContext,
++                PopUpSettingsHelper.MINI_DEFAULT_SCALE, 100, 70, 130);
++        DimmerWindow.getInstance().onControlsSettingsChanged();
++    }
++
+ 
+     void init(Context context, Handler handler) {
+         mContext = context;
+@@ -100,6 +123,7 @@ class PopUpSettingsConfig {
+             mHandler.post(() -> {
+                 updateNotificationBlacklist();
+                 updateTapActions();
++                updateControls();
+             });
+         } else {
+             Log.w(TAG, "Handler is null, updating settings synchronously");
+@@ -120,6 +144,13 @@ class PopUpSettingsConfig {
+                 return;
+             }
+             final ContentResolver resolver = mContext.getContentResolver();
++            for (String key : new String[] {PopUpSettingsHelper.MINI_NAV_TRANSPARENCY,
++                    PopUpSettingsHelper.MINI_RESIZE_TRANSPARENCY,
++                    PopUpSettingsHelper.MINI_RESIZE_CORNER,
++                    PopUpSettingsHelper.MINI_DEFAULT_SCALE}) {
++                resolver.registerContentObserver(Settings.System.getUriFor(key),
++                        false, this, UserHandle.USER_ALL);
++            }
+             resolver.registerContentObserver(
+                     Settings.System.getUriFor(POP_UP_NOTIFICATION_BLACKLIST),
+                     false, this, UserHandle.USER_ALL);
+@@ -134,6 +165,12 @@ class PopUpSettingsConfig {
+         @Override
+         public void onChange(boolean selfChange, Uri uri) {
+             switch (uri.getLastPathSegment()) {
++                case PopUpSettingsHelper.MINI_NAV_TRANSPARENCY:
++                case PopUpSettingsHelper.MINI_RESIZE_TRANSPARENCY:
++                case PopUpSettingsHelper.MINI_RESIZE_CORNER:
++                case PopUpSettingsHelper.MINI_DEFAULT_SCALE:
++                    updateControls();
++                    break;
+                 case POP_UP_NOTIFICATION_BLACKLIST:
+                     updateNotificationBlacklist();
+                     break;
+diff --git a/services/core/java/com/android/server/wm/PopUpWindowController.java b/services/core/java/com/android/server/wm/PopUpWindowController.java
+index 80920aa44..c9744e19f 100644
+--- a/services/core/java/com/android/server/wm/PopUpWindowController.java
++++ b/services/core/java/com/android/server/wm/PopUpWindowController.java
+@@ -191,7 +191,8 @@ public class PopUpWindowController {
+                     if ((token.windowType == TYPE_PINNED_WINDOW_DISMISS_HINT ||
+                             !targetTask.mWindowContainerExt.isFinishTopTask()) &&
+                             targetTask.isAlwaysOnTop()) {
+-                        t.setRelativeLayer(token.mSurfaceControl, targetTask.mSurfaceControl, -1);
++                        t.setRelativeLayer(token.mSurfaceControl, targetTask.mSurfaceControl,
++                                token.windowType == TYPE_MINI_WINDOW_DIMMER ? 1 : -1);
+                     } else {
+                         mTransaction.setLayer(token.mSurfaceControl, 1);
+                         mTransaction.apply();
+@@ -313,13 +314,6 @@ public class PopUpWindowController {
+     }
+ 
+     boolean shouldSkipAppFocusChanged(Task newTask) {
+-        if (newTask != null && !newTask.getWindowConfiguration().isPopUpWindowMode()
+-                && TopActivityRecorder.getInstance().hasMiniWindow()) {
+-            if (DEBUG_POP_UP) {
+-                Slog.d(TAG, "skip fullscreen app focus change due to mini-window showing");
+-            }
+-            return true;
+-        }
+         if (newTask != null && newTask.getWindowConfiguration().isPinnedExtWindowMode()) {
+             if (DEBUG_POP_UP) {
+                 Slog.d(TAG, "pinned window should not be focusable");
+@@ -356,22 +350,15 @@ public class PopUpWindowController {
+     }
+ 
+     void findAndExitAllPopUp() {
+-        final Task miniWinTask = DimmerWindow.getInstance().getTask();
+-        if (miniWinTask != null) {
+-            moveActivityTaskToBack(miniWinTask, MOVE_TO_BACK_TOUCH_OUTSIDE);
++        for (Task task : TopActivityRecorder.getInstance().getMiniWindowTasks()) {
++            moveActivityTaskToBack(task, MOVE_TO_BACK_TOUCH_OUTSIDE);
+         }
+     }
+ 
+ 
+ 
+     private void clearDimmerForTask(Task task) {
+-        final Task dimmerTask = DimmerWindow.getInstance().getTask();
+-        if (task == null || dimmerTask == null) return;
+-        final Task rootTask = task.getRootTask();
+-        if (dimmerTask == task || (rootTask != null
+-                && dimmerTask.getRootTask() == rootTask)) {
+-            DimmerWindow.getInstance().setTask(null);
+-        }
++        if (task != null) TopActivityRecorder.getInstance().removeMiniWindowTask(task);
+     }
+ 
+     void moveActivityTaskToBack(Task task, int reason) {
+@@ -409,13 +396,9 @@ public class PopUpWindowController {
+         synchronized (mAtmService.mGlobalLock) {
+             if (!isCurrentPopUpExit(target, token, mode)) return;
+             if (!moved) {
+-                final Task otherMini = TopActivityRecorder.getInstance()
+-                        .getTopMiniWindowExceptTask(target);
+-                if (target.getWindowConfiguration().isMiniExtWindowMode() && otherMini != null) {
+-                    tryExitPopUpView(target, true, true, false);
+-                } else {
+-                    activatePopUpTask(target);
+-                }
++                // A failed move restores this exact window. The registry enforces
++                // capacity; another live mini is no longer a reason to discard it.
++                activatePopUpTask(target);
+                 return;
+             }
+             // Start cleanup only after the native move actually executes, not when queued.
+@@ -649,6 +632,20 @@ public class PopUpWindowController {
+         }
+     }
+ 
++    void activateMiniWindowFromTouch(Task task) {
++        synchronized (mAtmService.mGlobalLock) {
++            if (task == null || !task.isAttached()
++                    || !task.getWindowConfiguration().isMiniExtWindowMode()
++                    || isPopUpTaskExiting(task)) return;
++            TopActivityRecorder.getInstance().activateMini(task);
++            task.moveToFront("mini-window-touch");
++            mAtmService.setFocusedTask(task.mTaskId);
++            final DisplayContent dc = task.getDisplayContent();
++            if (dc != null) dc.assignWindowLayers(false);
++            setMiniWindowInputFocus(true);
++        }
++    }
++
+     void enterMiniWindowingMode(WindowState win) {
+         synchronized (mAtmService.mGlobalLock) {
+             if (win != null) {
+@@ -670,7 +667,7 @@ public class PopUpWindowController {
+                     }
+                 } else {
+                     final Task existingMiniTask = TopActivityRecorder.getInstance()
+-                            .getTopMiniWindowExceptTask(task);
++                            .getMiniWindowToReplace(task);
+                     if (existingMiniTask != null) {
+                         moveActivityTaskToBack(existingMiniTask, MOVE_TO_BACK_NEW_MINI);
+                     }
+@@ -846,7 +843,7 @@ public class PopUpWindowController {
+                 }
+             } else {
+                 final Task existingMiniTask = TopActivityRecorder.getInstance()
+-                        .getTopMiniWindowExceptTask(task);
++                        .getMiniWindowToReplace(task);
+                 if (existingMiniTask != null) {
+                     moveActivityTaskToBack(existingMiniTask, MOVE_TO_BACK_NEW_MINI);
+                 }
+@@ -920,7 +917,7 @@ public class PopUpWindowController {
+                     PinnedWindowOverlayController.getInstance().setTask(null);
+                 } else {
+                     final Task existingMiniTask = TopActivityRecorder.getInstance()
+-                            .getTopMiniWindowExceptTask(task);
++                            .getMiniWindowToReplace(task);
+                     if (existingMiniTask != null) {
+                         moveActivityTaskToBack(existingMiniTask, MOVE_TO_BACK_NEW_MINI);
+                     }
+@@ -1192,7 +1189,8 @@ public class PopUpWindowController {
+         final String targetPackage = component != null ? component.getPackageName() : "";
+ 
+         final String currentTopFullscreenPackage = TopActivityRecorder.getInstance().getTopFullscreenPackage();
+-        final String currentTopMiniPackage = TopActivityRecorder.getInstance().getTopMiniWindowPackage();
++        final boolean targetInMini = TopActivityRecorder.getInstance().isMiniWindowPackage(targetPackage);
++        final boolean callerInMini = TopActivityRecorder.getInstance().isMiniWindowPackage(callerPackage);
+         final String currentTopPinnedPackage = TopActivityRecorder.getInstance().getTopPinnedWindowPackage();
+ 
+         if (!TextUtils.isEmpty(targetPackage)
+@@ -1200,7 +1198,7 @@ public class PopUpWindowController {
+                 && request.activityOptions.isPopUpWindowMode()
+                 && !request.activityOptions.isFromNotification()
+                 && (targetPackage.equals(currentTopFullscreenPackage)
+-                        || targetPackage.equals(currentTopMiniPackage)
++                        || targetInMini
+                         || targetPackage.equals(currentTopPinnedPackage))) {
+             if (DEBUG_POP_UP) {
+                 Slog.d(TAG, "computeBeforeExecuteRequest, skip: " + targetPackage
+@@ -1212,7 +1210,7 @@ public class PopUpWindowController {
+ 
+         if (request.activityOptions != null && request.activityOptions.isFromNotification()
+                 && request.activityOptions.isMiniWindowingMode()) {
+-            if (currentTopMiniPackage.equals(targetPackage)) {
++            if (targetInMini) {
+                 return;
+             }
+ 
+@@ -1235,7 +1233,7 @@ public class PopUpWindowController {
+             return;
+         }
+ 
+-        if (currentTopMiniPackage.equals(callerPackage)) {
++        if (callerInMini) {
+             if (!TextUtils.isEmpty(targetPackage) && targetPackage.equals(callerPackage)) {
+                 if (DEBUG_POP_UP) {
+                     Slog.d(TAG, "computeBeforeExecuteRequest, skip: in-mini caller "
+@@ -1315,9 +1313,12 @@ public class PopUpWindowController {
+         }
+     }
+     public void exitMiniWindowingMode() {
+-        final Task task = DimmerWindow.getInstance().getTask();
++        exitMiniWindowingMode(DimmerWindow.getInstance().getTask());
++    }
++
++    void exitMiniWindowingMode(Task task) {
+         if (task != null) {
+-            TopActivityRecorder.getInstance().moveTopMiniToFull();
++            TopActivityRecorder.getInstance().removeMiniWindowTask(task);
+             setTryExitWindowingMode(true);
+             tryExitPopUpView(task, false, true, true);
+             setTryExitWindowingMode(false);
+@@ -1416,10 +1417,8 @@ public class PopUpWindowController {
+         mMiniWindowPointerListener = event -> {
+             if (event.getActionMasked() != android.view.MotionEvent.ACTION_DOWN) return;
+             synchronized (mService.mGlobalLock) {
+-                final Task task = DimmerWindow.getInstance().getTask();
+-                if (task == null || !task.isAttached()
+-                        || !task.getWindowConfiguration().isMiniExtWindowMode()) return;
+-                final DisplayContent dc = task.getDisplayContent();
++                if (!TopActivityRecorder.getInstance().hasMiniWindow()) return;
++                final DisplayContent dc = getDefaultDisplayContent();
+                 if (dc == null) return;
+                 final int x = (int) event.getRawX();
+                 final int y = (int) event.getRawY();
+@@ -1436,14 +1435,9 @@ public class PopUpWindowController {
+                     ime.getTouchableRegion(region);
+                     if (region.contains(x, y)) return;
+                 }
+-                final TaskWindowSurfaceInfo info = task.mWindowContainerExt.getTaskWindowSurfaceInfo();
+-                if (info == null) return;
+-                final Rect bounds = info.getTaskWindowSurfaceBounds();
+-                DimmerWindow.getInstance().hideMenu();
+-                final android.graphics.RectF edgeBarBounds =
+-                        DimmerWindow.getInstance().getEdgeBarBounds();
+-                setMiniWindowInputFocus((bounds != null && bounds.contains(x, y))
+-                        || (edgeBarBounds != null && edgeBarBounds.contains(x, y)));
++                final Task touched = DimmerWindow.getInstance().findTaskAtPoint(x, y);
++                if (touched != null) activateMiniWindowFromTouch(touched);
++                else setMiniWindowInputFocus(false);
+             }
+         };
+         mService.registerPointerEventListener(mMiniWindowPointerListener, DEFAULT_DISPLAY);
+diff --git a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+index 938c8f0d6..a36c82501 100644
+--- a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
++++ b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+@@ -63,6 +63,47 @@ class TaskWindowSurfaceInfo {
+     private boolean mMute = false;
+ 
+     private float mWindowSurfaceScale;
++    private float mUserMiniWindowScale = Float.NaN;
++    private int mDefaultMiniScalePercent = 100;
++    private int mMiniStaggerSlot = -1;
++    private boolean mMiniPlacementPending;
++
++    int getMiniStaggerSlot() { return mMiniStaggerSlot; }
++    void setMiniStaggerSlot(int slot) { mMiniStaggerSlot = slot; }
++    boolean consumeMiniPlacementRequest() {
++        final boolean pending = mMiniPlacementPending;
++        mMiniPlacementPending = false;
++        return pending;
++    }
++
++    float getPreferredMiniWindowScale() {
++        if (Float.isFinite(mUserMiniWindowScale)) return mUserMiniWindowScale;
++        final int rotation = mTask.mDisplayContent != null ? mTask.mDisplayContent.getRotation() : 0;
++        return WindowResizingAlgorithm.getDefaultMiniWindowScale(
++                mTask.getConfiguration().orientation, rotation)
++                * mDefaultMiniScalePercent / 100f;
++    }
++
++    void rememberUserMiniWindowScale() {
++        mUserMiniWindowScale = getWindowSurfaceScale();
++    }
++
++    void placeNewMiniWindow(int ordinal) {
++        if (ordinal <= 0 || mTask.mDisplayContent == null) return;
++        final Rect display = new Rect();
++        mTask.mDisplayContent.getBounds(display);
++        if (display.isEmpty()) return;
++        // Only a newly registered window is staggered. Focusing an existing window
++        // must preserve the position and size chosen by its user.
++        final boolean left = (ordinal & 1) != 0;
++        final Point center = new Point(display.left + Math.round(display.width()
++                * (left ? 0.25f : 0.75f)), display.top + Math.round(display.height()
++                * (left ? 0.42f : 0.58f)));
++        constrainMiniWindowGeometry(getWindowSurfaceScale(), center);
++        invalidateSurfaceGeometry();
++        mService.scheduleAnimationLocked();
++    }
++
+     private float mWindowSurfaceScaleFactor;
+ 
+     final WindowManagerService mService;
+@@ -122,6 +163,10 @@ class TaskWindowSurfaceInfo {
+         mWindowCenterPosition = other.getWindowCenterPosition();
+         mPinnedWindowVerticalPosRatio = other.getPinnedWindowVerticalPosRatioPointF();
+         mWindowSurfaceScale = other.getWindowSurfaceScale();
++        mUserMiniWindowScale = other.mUserMiniWindowScale;
++        mDefaultMiniScalePercent = other.mDefaultMiniScalePercent;
++        mMiniStaggerSlot = other.mMiniStaggerSlot;
++        mMiniPlacementPending = other.mMiniPlacementPending;
+         mWindowSurfaceScaleFactor = other.getWindowSurfaceScaleFactor();
+         mWindowBoundaryGap = other.getWindowBoundaryGap();
+ 
+@@ -364,6 +409,20 @@ class TaskWindowSurfaceInfo {
+         final boolean isPopUpWindow = winConfig.isPopUpWindowMode();
+         final boolean isPrevMiniWindow = WindowConfiguration.isMiniExtWindowMode(preWindowMode);
+         final boolean isPrevPopUpWindow = WindowConfiguration.isPopUpWindowMode(preWindowMode);
++        if (isPrevMiniWindow && !isMiniWindow) {
++            mMiniStaggerSlot = -1;
++            mMiniPlacementPending = false;
++            TopActivityRecorder.getInstance().removeMiniWindowTask(mTask);
++        }
++        if (WindowConfiguration.isPinnedExtWindowMode(preWindowMode)
++                && !winConfig.isPinnedExtWindowMode()) {
++            TopActivityRecorder.getInstance().removePinnedWindowTask(mTask);
++        }
++        if (isPopUpWindow && !isPrevPopUpWindow) {
++            // A setting change affects a newly opened window, not a later rotation
++            // of a window already on screen. Explicit task-lifetime resize stays valid.
++            mDefaultMiniScalePercent = PopUpSettingsConfig.getInstance().getDefaultMiniScalePercent();
++        }
+         if (DEBUG_POP_UP) {
+             Slog.d(TAG, "onWindowingModeChanged " + preWindowMode + "->"
+                     + winConfig.getWindowingMode() + " mTask=" + mTask);
+@@ -395,14 +454,13 @@ class TaskWindowSurfaceInfo {
+         }
+         if (isMiniWindow) {
+             resetDraggingState();
++            if (!isPrevMiniWindow) mMiniPlacementPending = !isPrevPopUpWindow;
+             if (!isPrevMiniWindow && mTask.mDisplayContent != null) {
+                 final Rect display = new Rect();
+                 mTask.mDisplayContent.getBounds(display);
+                 final Point center = isPrevPopUpWindow ? getWindowCenterPosition()
+                         : new Point(display.centerX(), display.centerY());
+-                constrainMiniWindowGeometry(WindowResizingAlgorithm.getDefaultMiniWindowScale(
+-                        mTask.getConfiguration().orientation,
+-                        mTask.mDisplayContent.getRotation()), center);
++                constrainMiniWindowGeometry(getPreferredMiniWindowScale(), center);
+             }
+             mCornerRadius = mMiniWindowCornerRadius;
+         } else if (mTask.getWindowConfiguration().isPinnedExtWindowMode()) {
+@@ -481,8 +539,7 @@ class TaskWindowSurfaceInfo {
+                     (center.y - mMiniDisplayBounds.top) / mMiniDisplayBounds.height()
+                     * display.height());
+         }
+-        constrainMiniWindowGeometry(WindowResizingAlgorithm.getDefaultMiniWindowScale(
+-                mTask.getConfiguration().orientation, mTask.mDisplayContent.getRotation()), center);
++        constrainMiniWindowGeometry(getPreferredMiniWindowScale(), center);
+     }
+ 
+     void onRotationChanged() {
+diff --git a/services/core/java/com/android/server/wm/TopActivityRecorder.java b/services/core/java/com/android/server/wm/TopActivityRecorder.java
+index 396942c6d..63927f011 100644
+--- a/services/core/java/com/android/server/wm/TopActivityRecorder.java
++++ b/services/core/java/com/android/server/wm/TopActivityRecorder.java
+@@ -45,6 +45,7 @@ public class TopActivityRecorder {
+ 
+     private boolean isLivePopUp(Task task, boolean mini) {
+         return task != null && task.isAttached()
++                && task.mWindowContainerExt.getTaskWindowSurfaceInfo() != null
+                 && task.getDisplayContent() == mWms.getDefaultDisplayContentLocked()
+                 && (mini ? task.getWindowConfiguration().isMiniExtWindowMode()
+                         : task.getWindowConfiguration().isPinnedExtWindowMode())
+@@ -86,6 +87,29 @@ public class TopActivityRecorder {
+         return null;
+     }
+ 
++    static final int MAX_POP_UP_WINDOWS = 3;
++
++    ArrayList<Task> getMiniWindowTasks() {
++        final WindowManagerService wms = mWms;
++        if (wms == null) return new ArrayList<>();
++        synchronized (wms.mGlobalLock) {
++            pruneMiniTasks();
++            return new ArrayList<>(mMiniTasks);
++        }
++    }
++
++    Task getMiniWindowToReplace(Task incoming) {
++        final WindowManagerService wms = mWms;
++        if (wms == null) return null;
++        synchronized (wms.mGlobalLock) {
++            pruneMiniTasks();
++            for (Task task : mMiniTasks) if (sameRoot(task, incoming)) return null;
++            final Task pinned = getTopPinnedWindowTask();
++            final int count = mMiniTasks.size() + (pinned != null && !sameRoot(pinned, incoming) ? 1 : 0);
++            return count >= MAX_POP_UP_WINDOWS && !mMiniTasks.isEmpty() ? mMiniTasks.get(0) : null;
++        }
++    }
++
+     void activateMini(Task task) {
+         final WindowManagerService wms = mWms;
+         if (wms == null) return;
+@@ -93,12 +117,40 @@ public class TopActivityRecorder {
+             final Task target = root(task);
+             if (!isLivePopUp(target, true)) return;
+             pruneMiniTasks();
++            final boolean fresh = mMiniTasks.stream().noneMatch(old -> sameRoot(old, target));
+             mMiniTasks.removeIf(old -> sameRoot(old, target));
+             mMiniTasks.add(target);
++            trimMiniWindows();
++            final TaskWindowSurfaceInfo info = target.mWindowContainerExt.getTaskWindowSurfaceInfo();
++            if (fresh) {
++                final boolean[] occupied = new boolean[MAX_POP_UP_WINDOWS];
++                for (Task other : mMiniTasks) {
++                    if (sameRoot(other, target)) continue;
++                    final int slot = other.mWindowContainerExt.getTaskWindowSurfaceInfo()
++                            .getMiniStaggerSlot();
++                    if (slot >= 0 && slot < occupied.length) occupied[slot] = true;
++                }
++                int slot = 0;
++                while (slot < occupied.length - 1 && occupied[slot]) slot++;
++                info.setMiniStaggerSlot(slot);
++            }
++            // Focus can be recorded before Task's mode-change callback establishes
++            // geometry. Consume that later request even for an already registered task.
++            if (info.consumeMiniPlacementRequest()) info.placeNewMiniWindow(info.getMiniStaggerSlot());
+             DimmerWindow.getInstance().setTask(target);
+         }
+     }
+ 
++    // Called only under the WM global lock. Corner windows also consume a slot.
++    private void trimMiniWindows() {
++        while (mMiniTasks.size() + (getTopPinnedWindowTask() != null ? 1 : 0)
++                > MAX_POP_UP_WINDOWS && !mMiniTasks.isEmpty()) {
++            final Task oldest = mMiniTasks.remove(0);
++            PopUpWindowController.getInstance().moveActivityTaskToBack(oldest,
++                    PopUpWindowController.MOVE_TO_BACK_NEW_MINI);
++        }
++    }
++
+     void onAppFocusChanged(ActivityRecord focus, Task task) {
+         final WindowManagerService wms = mWms;
+         if (wms == null) return;
+@@ -111,8 +163,7 @@ public class TopActivityRecorder {
+             if (isLivePopUp(targetRoot, true)) {
+                 activateMini(targetRoot);
+             } else if (isLivePopUp(targetRoot, false)) {
+-                mPinnedTask = targetRoot;
+-                PinnedWindowOverlayController.getInstance().setTask(targetRoot);
++                updateTopPinnedWindowActivity(activity);
+             } else if (isFullscreen(target, dc)) {
+                 // Task identity can change even when the component name stays the same.
+                 mLastFullscreenTask = target;
+@@ -175,6 +226,16 @@ public class TopActivityRecorder {
+         }
+     }
+ 
++    boolean isMiniWindowPackage(String name) {
++        final WindowManagerService wms = mWms;
++        if (wms == null || name == null || name.isEmpty()) return false;
++        synchronized (wms.mGlobalLock) {
++            pruneMiniTasks();
++            for (Task task : mMiniTasks) if (name.equals(packageName(task))) return true;
++            return false;
++        }
++    }
++
+     public boolean hasMiniWindow() {
+         return getTopMiniWindowExceptTask(null) != null;
+     }
+@@ -201,9 +262,7 @@ public class TopActivityRecorder {
+         synchronized (wms.mGlobalLock) {
+             mMiniTasks.removeIf(old -> sameRoot(old, task));
+             pruneMiniTasks();
+-            if (sameRoot(DimmerWindow.getInstance().getTask(), task)) {
+-                DimmerWindow.getInstance().setTask(topMiniExcept(null));
+-            }
++            DimmerWindow.getInstance().setTask(topMiniExcept(null));
+         }
+     }
+ 
+@@ -248,8 +307,8 @@ public class TopActivityRecorder {
+         synchronized (wms.mGlobalLock) {
+             final Task target = root(task);
+             if (target == null || !target.isAttached()) return null;
+-            final Task previous = topMiniExcept(target);
+             removePinnedWindowTask(target);
++            final Task previous = getMiniWindowToReplace(target);
+             // The caller activates this exact root once MINI mode and geometry are ready.
+             return previous;
+         }
+@@ -263,6 +322,9 @@ public class TopActivityRecorder {
+             if (isLivePopUp(task, false)) {
+                 mPinnedTask = task;
+                 PinnedWindowOverlayController.getInstance().setTask(task);
++                pruneMiniTasks();
++                trimMiniWindows();
++                DimmerWindow.getInstance().setTask(topMiniExcept(null));
+             }
+         }
+     }
+@@ -321,10 +383,7 @@ public class TopActivityRecorder {
+             mMiniTasks.removeIf(task -> packageName.equals(packageName(task)));
+             pruneMiniTasks();
+             final Task dimmerTask = DimmerWindow.getInstance().getTask();
+-            if (!isLivePopUp(dimmerTask, true)
+-                    || packageName.equals(packageName(dimmerTask))) {
+-                DimmerWindow.getInstance().setTask(topMiniExcept(null));
+-            }
++            DimmerWindow.getInstance().setTask(topMiniExcept(null));
+             if (!isLivePopUp(mPinnedTask, false)
+                     || packageName.equals(packageName(mPinnedTask))) {
+                 clearPinnedWindow();

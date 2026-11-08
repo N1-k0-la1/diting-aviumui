@@ -1,0 +1,592 @@
+diff --git a/core/java/org/rising/view/PopUpViewManager.java b/core/java/org/rising/view/PopUpViewManager.java
+index 5d21526c1..802b8dc3e 100644
+--- a/core/java/org/rising/view/PopUpViewManager.java
++++ b/core/java/org/rising/view/PopUpViewManager.java
+@@ -29,6 +29,8 @@ public class PopUpViewManager {
+     public static final int TAP_ACTION_PIN_WINDOW = 0;
+     public static final int TAP_ACTION_EXIT = 1;
+     public static final int TAP_ACTION_NOTHING = 2;
++    public static final int TAP_ACTION_CLOSE = 3;
++    public static final int TAP_ACTION_STOP_APP = 4;
+ 
+     private PopUpViewManager() {}
+ 
+diff --git a/core/res/res/values-zh-rCN/mini_window_app_stop.xml b/core/res/res/values-zh-rCN/mini_window_app_stop.xml
+new file mode 100644
+index 000000000..b2e527f7f
+--- /dev/null
++++ b/core/res/res/values-zh-rCN/mini_window_app_stop.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_stop_protected">此应用受保护，已关闭小窗并保留后台运行。</string>
++</resources>
+diff --git a/core/res/res/values/mini_window_app_stop.xml b/core/res/res/values/mini_window_app_stop.xml
+new file mode 100644
+index 000000000..ec8d6f628
+--- /dev/null
++++ b/core/res/res/values/mini_window_app_stop.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- SPDX-License-Identifier: Apache-2.0 -->
++<resources>
++    <string name="mini_window_stop_protected">This app is protected. Its window was closed without stopping the app.</string>
++</resources>
+diff --git a/core/res/res/values/symbols.xml b/core/res/res/values/symbols.xml
+index 6cf4dbe09..daccdb16a 100644
+--- a/core/res/res/values/symbols.xml
++++ b/core/res/res/values/symbols.xml
+@@ -6367,6 +6367,7 @@
+     <java-symbol type="dimen" name="mini_window_bar_radius" />
+     <java-symbol type="dimen" name="mini_window_bar_margin" />
+     <java-symbol type="dimen" name="mini_window_corner_radius" />
++    <java-symbol type="string" name="mini_window_stop_protected" />
+     <java-symbol type="dimen" name="pinned_window_corner_radius" />
+     <java-symbol type="dimen" name="pinned_window_dismiss_gradient_bg_height" />
+     <java-symbol type="drawable" name="ic_pop_up_view" />
+diff --git a/services/core/java/com/android/server/wm/MiniWindowAppStopPolicy.java b/services/core/java/com/android/server/wm/MiniWindowAppStopPolicy.java
+new file mode 100644
+index 000000000..8f384ff7f
+--- /dev/null
++++ b/services/core/java/com/android/server/wm/MiniWindowAppStopPolicy.java
+@@ -0,0 +1,13 @@
++/* Copyright (C) 2026 The AviumUI Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.server.wm;
++
++/** Eligibility is based on runtime identity and protection, never FLAG_SYSTEM alone. */
++final class MiniWindowAppStopPolicy {
++    static boolean allows(boolean applicationUid, boolean persistent, boolean protectedState,
++            boolean sharedUid, boolean criticalRoleOrService) {
++        return applicationUid && !persistent && !protectedState && !sharedUid
++                && !criticalRoleOrService;
++    }
++}
+diff --git a/services/core/java/com/android/server/wm/MiniWindowAppStopper.java b/services/core/java/com/android/server/wm/MiniWindowAppStopper.java
+new file mode 100644
+index 000000000..241866288
+--- /dev/null
++++ b/services/core/java/com/android/server/wm/MiniWindowAppStopper.java
+@@ -0,0 +1,99 @@
++/* Copyright (C) 2026 The AviumUI Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.server.wm;
++
++import android.app.ActivityManager;
++import android.app.admin.DevicePolicyManager;
++import android.app.role.RoleManager;
++import android.content.ComponentName;
++import android.content.Context;
++import android.content.pm.ApplicationInfo;
++import android.content.pm.PackageManager;
++import android.content.pm.PackageManagerInternal;
++import android.os.UserHandle;
++import android.provider.Settings;
++import android.util.Slog;
++import android.widget.Toast;
++import com.android.server.LocalServices;
++
++/** Called on the popup handler, outside the WM lock; uses the normal AM user-invoked process-stop path. */
++final class MiniWindowAppStopper {
++    private static final String TAG = "MiniWindowAppStopper";
++
++    static boolean allowed(Context context, String pkg, int uid, int userId) {
++        if (pkg == null || userId < 0 || UserHandle.getUserId(uid) != userId) return false;
++        try {
++            final PackageManager pm = context.getPackageManager();
++            final ApplicationInfo app = pm.getApplicationInfoAsUser(pkg, 0, userId);
++            if (app.uid != uid) return false; // Uninstall/reinstall must not retarget a request.
++            final String[] packages = pm.getPackagesForUid(uid);
++            final PackageManagerInternal pmi = LocalServices.getService(PackageManagerInternal.class);
++            final DevicePolicyManager dpm = context.getSystemService(DevicePolicyManager.class);
++            final RoleManager roles = context.getSystemService(RoleManager.class);
++            if (pmi == null || dpm == null || roles == null) return false;
++            final boolean critical = pkg.equals(pm.getPermissionControllerPackageName())
++                    || roles.getRoleHoldersAsUser(RoleManager.ROLE_HOME, UserHandle.of(userId)).contains(pkg)
++                    || roles.getRoleHoldersAsUser(RoleManager.ROLE_DIALER, UserHandle.of(userId)).contains(pkg)
++                    || matchesComponent(pkg, Settings.Secure.getStringForUser(context.getContentResolver(),
++                            Settings.Secure.DEFAULT_INPUT_METHOD, userId))
++                    || matchesComponent(pkg, Settings.Secure.getStringForUser(context.getContentResolver(),
++                            Settings.Secure.VOICE_INTERACTION_SERVICE, userId))
++                    || matchesComponentList(pkg, Settings.Secure.getStringForUser(context.getContentResolver(),
++                            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, userId));
++            return MiniWindowAppStopPolicy.allows(UserHandle.isApp(uid),
++                    (app.flags & ApplicationInfo.FLAG_PERSISTENT) != 0,
++                    pmi.isPackageStateProtected(pkg, userId) || dpm.packageHasActiveAdmins(pkg, userId),
++                    packages == null || packages.length != 1 || !pkg.equals(packages[0]), critical);
++        } catch (PackageManager.NameNotFoundException | RuntimeException failure) {
++            Slog.w(TAG, "Cannot verify mini-window stop eligibility", failure);
++            return false;
++        }
++    }
++
++    private static boolean matchesComponent(String pkg, String value) {
++        final ComponentName component = value == null ? null : ComponentName.unflattenFromString(value);
++        return component != null && pkg.equals(component.getPackageName());
++    }
++
++    private static boolean matchesComponentList(String pkg, String values) {
++        if (values == null) return false;
++        for (String value : values.split(":")) if (matchesComponent(pkg, value)) return true;
++        return false;
++    }
++
++    static void stopAfterClosed(WindowManagerService service, Task target,
++            String pkg, int uid, int userId) {
++        if (Thread.holdsLock(service.mGlobalLock)) {
++            throw new IllegalStateException("Never call AM or package/role services under WM lock");
++        }
++        if (!allowed(service.mContext, pkg, uid, userId)) {
++            protectedNotice(service.mContext);
++            return;
++        }
++        synchronized (service.mGlobalLock) {
++            final ActivityRecord top = target.topRunningActivity();
++            if (!target.isAttached() || top == null || top.mUserId != userId
++                    || top.info.applicationInfo.uid != uid || !pkg.equals(top.packageName)
++                    || target.shouldBeVisible(null)) return;
++            // Do not end another visible window of this package/user.
++            final boolean[] visible = {false};
++            service.mRoot.forAllActivities(activity -> {
++                if (activity.mUserId == userId && pkg.equals(activity.packageName)
++                        && activity.isVisibleRequested()) visible[0] = true;
++            });
++            if (visible[0]) return;
++        }
++        try {
++            // AM rechecks protected-state policy; stopAppForUser leaves no durable force-stop flag.
++            ActivityManager.getService().stopAppForUser(pkg, userId);
++        } catch (android.os.RemoteException | RuntimeException failure) {
++            Slog.w(TAG, "Unable to stop closed mini-window app", failure);
++        }
++    }
++
++    static void protectedNotice(Context context) {
++        Toast.makeText(context, com.android.internal.R.string.mini_window_stop_protected,
++                Toast.LENGTH_SHORT).show();
++    }
++}
+diff --git a/services/core/java/com/android/server/wm/MiniWindowBufferSnapshot.java b/services/core/java/com/android/server/wm/MiniWindowBufferSnapshot.java
+new file mode 100644
+index 000000000..42033d0ee
+--- /dev/null
++++ b/services/core/java/com/android/server/wm/MiniWindowBufferSnapshot.java
+@@ -0,0 +1,134 @@
++/* Copyright (C) 2026 The AviumUI Project
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.server.wm;
++
++import android.graphics.Rect;
++import android.hardware.HardwareBuffer;
++import android.util.Slog;
++import android.view.SurfaceControl;
++import android.view.WindowManager;
++import android.window.ScreenCapture.ScreenCaptureParams;
++import android.window.ScreenCaptureInternal;
++import java.util.ArrayList;
++import java.util.Collections;
++
++/** In-memory old-buffer bridge across relayout; never captures secure/protected/HDR content. */
++final class MiniWindowBufferSnapshot {
++    private static final long MAX_LIFETIME_MS = 1500;
++    private final Task mTask;
++    private final WindowManagerService mService;
++    private SurfaceControl mSurface;
++    private int mWidth, mHeight;
++    private boolean mCommitted;
++
++    MiniWindowBufferSnapshot(Task task) { mTask = task; mService = task.mWmService; }
++
++    void capture(float scale, SurfaceControl.Transaction t) {
++        final ArrayList<SurfaceControl> exclude = new ArrayList<>();
++        if (mSurface != null) exclude.add(mSurface);
++        final boolean[] secure = {false};
++        mTask.forAllWindows(window -> {
++            if (window.isSecureLocked()) secure[0] = true;
++            final int type = window.mAttrs.type;
++            if (type == WindowManager.LayoutParams.TYPE_MINI_WINDOW_DIMMER
++                    || type == WindowManager.LayoutParams.TYPE_PINNED_WINDOW_DISMISS_HINT
++                    || type == WindowManager.LayoutParams.TYPE_INPUT_METHOD
++                    || type == WindowManager.LayoutParams.TYPE_NAVIGATION_BAR) {
++                if (window.getSurfaceControl() != null) exclude.add(window.getSurfaceControl());
++            }
++        }, true);
++        if (mTask.mExcludeLayersFromTaskSnapshot != null) {
++            Collections.addAll(exclude, mTask.mExcludeLayersFromTaskSnapshot);
++        }
++        final SurfaceControl taskSurface = mTask.getSurfaceControl();
++        final Rect bounds = new Rect(mTask.getBounds());
++        if (secure[0] || taskSurface == null || !taskSurface.isValid() || bounds.isEmpty()
++                || !mTask.isVisibleRequested()) { release(t); return; }
++        final WindowState main = mTask.getTopVisibleAppMainWindow();
++        // A cold launch has no old app buffer. Do not promote its splash/theme
++        // background over the first real application frame.
++        if (main == null || !main.isDrawn()) return;
++        bounds.offsetTo(0, 0);
++        HardwareBuffer buffer = null;
++        try {
++            final var args = new ScreenCaptureInternal.LayerCaptureArgs.Builder(taskSurface)
++                    .setChildrenOnly(true).setSourceCrop(bounds)
++                    .setFrameScale(Math.min(1f, Math.max(.1f, scale)))
++                    .setExcludeLayers(exclude.toArray(new SurfaceControl[0]))
++                    .setSecureContentPolicy(ScreenCaptureParams.SECURE_CONTENT_POLICY_THROW_EXCEPTION)
++                    .setProtectedContentPolicy(ScreenCaptureParams.PROTECTED_CONTENT_POLICY_THROW_EXCEPTION)
++                    .build();
++            final var shot = ScreenCaptureInternal.captureLayers(args);
++            if (shot == null) { release(t); return; }
++            buffer = shot.getHardwareBuffer();
++            if (buffer == null || buffer.isClosed() || buffer.getWidth() <= 1 || buffer.getHeight() <= 1
++                    || shot.containsSecureLayers() || shot.containsHdrLayers()) { release(t); return; }
++            release(t);
++            final SurfaceControl surface = mTask.makeChildSurface(null)
++                    .setName("MiniWindowBufferBridge").setBLASTLayer()
++                    .setCallsite("MiniWindowBufferSnapshot.capture").build();
++            mSurface = surface; mWidth = buffer.getWidth(); mHeight = buffer.getHeight();
++            mCommitted = false;
++            t.setBuffer(surface, buffer).setColorSpace(surface, shot.getColorSpace())
++                    .setLayer(surface, Integer.MAX_VALUE - 1).setTrustedOverlay(surface, true)
++                    .setPosition(surface, 0, 0).show(surface)
++                    .addTransactionCommittedListener(mService.mH::post, () -> {
++                        synchronized (mService.mGlobalLock) {
++                            if (mSurface != surface) return;
++                            mCommitted = true;
++                            mService.scheduleAnimationLocked();
++                        }
++                    });
++            updateGeometry(t);
++            mService.mH.postDelayed(() -> {
++                synchronized (mService.mGlobalLock) {
++                    if (mSurface != surface) return;
++                    Slog.w("MiniWindowBufferSnapshot", "Expired mini old-buffer bridge");
++                    release(mTask.getPendingTransaction());
++                    mService.scheduleAnimationLocked();
++                }
++            }, MAX_LIFETIME_MS);
++        } catch (RuntimeException failure) {
++            release(t);
++            Slog.w("MiniWindowBufferSnapshot", "Unable to bridge mini relayout", failure);
++        } finally {
++            // setBuffer retains its native reference; do not hold a second Java buffer allocation.
++            if (buffer != null && !buffer.isClosed()) buffer.close();
++        }
++    }
++
++    private void updateGeometry(SurfaceControl.Transaction t) {
++        if (mSurface == null || !mSurface.isValid()) return;
++        final Rect bounds = mTask.getBounds();
++        if (bounds.isEmpty()) return;
++        t.setScale(mSurface, (float) bounds.width() / mWidth, (float) bounds.height() / mHeight)
++                .setWindowCrop(mSurface, mWidth, mHeight);
++    }
++
++    void prepare(SurfaceControl.Transaction t, boolean presentationOwned) {
++        if (mSurface == null) return;
++        if (!mTask.isAttached() || !mTask.isVisibleRequested()
++                || !mTask.getWindowConfiguration().isMiniExtWindowMode()) { release(t); return; }
++        updateGeometry(t);
++        if (!mCommitted || presentationOwned) return;
++        final boolean[] hasMain = {false}, ready = {true};
++        mTask.forAllWindows(window -> {
++            if (window.isVisibleRequested()
++                    && window.mAttrs.type == WindowManager.LayoutParams.TYPE_BASE_APPLICATION) {
++                hasMain[0] = true;
++                if (!window.isDrawn()) ready[0] = false;
++            }
++        }, true);
++        if (hasMain[0] && ready[0]) release(t);
++    }
++
++    void release(SurfaceControl.Transaction t) {
++        if (mSurface != null) {
++            if (mSurface.isValid()) t.remove(mSurface);
++            mSurface.release();
++            mSurface = null;
++        }
++        mCommitted = false;
++    }
++}
+diff --git a/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java b/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
+index d499f444c..65fe1d602 100644
+--- a/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
++++ b/services/core/java/com/android/server/wm/MiniWindowEdgeBarHelper.java
+@@ -422,6 +422,11 @@ class MiniWindowEdgeBarHelper {
+                 PopUpWindowController.getInstance().enterPinnedWindowingMode(task);
+             } else if (action == PopUpViewManager.TAP_ACTION_EXIT) {
+                 PopUpWindowController.getInstance().exitMiniWindowingMode(task);
++            } else if (action == PopUpViewManager.TAP_ACTION_CLOSE) {
++                PopUpWindowController.getInstance().moveActivityTaskToBack(task,
++                        PopUpWindowController.MOVE_TO_BACK_FROM_LEAVE_BUTTON);
++            } else if (action == PopUpViewManager.TAP_ACTION_STOP_APP) {
++                PopUpWindowController.getInstance().closeMiniWindowAndStopApp(task);
+             }
+         }
+     }
+diff --git a/services/core/java/com/android/server/wm/MiniWindowRotationPolicy.java b/services/core/java/com/android/server/wm/MiniWindowRotationPolicy.java
+index f79693d20..9223a804a 100644
+--- a/services/core/java/com/android/server/wm/MiniWindowRotationPolicy.java
++++ b/services/core/java/com/android/server/wm/MiniWindowRotationPolicy.java
+@@ -16,18 +16,40 @@ final class MiniWindowRotationPolicy {
+ 
+     static void frame(float fromX, float fromY, float toX, float toY,
+             int width, int height, float fromScaleX, float fromScaleY, float toScale,
+-            float fromDegrees, float progress, Pose out) {
++            float fromDegrees, float progress, float left, float top, float right, float bottom,
++            Pose out) {
+         final float turn = ease(progress * 2f);
+         final float move = ease((progress - .5f) * 2f);
+         final double angle = Math.toRadians(fromDegrees * (1f - turn));
+-        final float sx = fromScaleX + (toScale - fromScaleX) * move;
+-        final float sy = fromScaleY + (toScale - fromScaleY) * move;
++        final float availableFromWidth = 2f * Math.min(fromX - left, right - fromX);
++        final float availableFromHeight = 2f * Math.min(fromY - top, bottom - fromY);
++        final boolean bounded = right > left && bottom > top
++                && availableFromWidth > 0f && availableFromHeight > 0f
++                && toX > left && toX < right && toY > top && toY < bottom;
++        final float turnEndScale = bounded ? Math.min(toScale, Math.min(
++                availableFromWidth / width, availableFromHeight / height)) : toScale;
++        final float turnSx = fromScaleX + (turnEndScale - fromScaleX) * turn;
++        final float turnSy = fromScaleY + (turnEndScale - fromScaleY) * turn;
++        final float sx = turnSx + (toScale - turnSx) * move;
++        final float sy = turnSy + (toScale - turnSy) * move;
+         final float cx = fromX + (toX - fromX) * move;
+         final float cy = fromY + (toY - fromY) * move;
+         out.a = (float) Math.cos(angle) * sx;
+         out.b = -(float) Math.sin(angle) * sy;
+         out.c = (float) Math.sin(angle) * sx;
+         out.d = (float) Math.cos(angle) * sy;
++        if (bounded) {
++            // A quarter-turn's endpoints may fit while its diagonal does not.
++            // Scale continuously around the same center rather than translating
++            // or clipping the card part-way through the turn. The following
++            // relocation interpolates between two fitting upright rectangles.
++            final float extentWidth = Math.abs(out.a) * width + Math.abs(out.b) * height;
++            final float extentHeight = Math.abs(out.c) * width + Math.abs(out.d) * height;
++            final float fit = Math.min(1f, Math.min(
++                    2f * Math.min(cx - left, right - cx) / extentWidth,
++                    2f * Math.min(cy - top, bottom - cy) / extentHeight));
++            out.a *= fit; out.b *= fit; out.c *= fit; out.d *= fit;
++        }
+         out.x = cx - (out.a * width + out.b * height) / 2f;
+         out.y = cy - (out.c * width + out.d * height) / 2f;
+         final float extentX = (Math.abs(out.a) * width + Math.abs(out.b) * height) / 2f;
+diff --git a/services/core/java/com/android/server/wm/PopUpAnimationController.java b/services/core/java/com/android/server/wm/PopUpAnimationController.java
+index 410cf29a8..7616d4daa 100644
+--- a/services/core/java/com/android/server/wm/PopUpAnimationController.java
++++ b/services/core/java/com/android/server/wm/PopUpAnimationController.java
+@@ -517,8 +517,9 @@ class PopUpAnimationController {
+     }
+ 
+     void playMiniRotationPresentationAnimation(Rect start, Rect end, int width,
+-            int height, float startRotation, float endScale) {
++            int height, float startRotation, float endScale, Rect displayBounds) {
+         final Rect from = new Rect(start), to = new Rect(end);
++        final Rect display = new Rect(displayBounds);
+         final boolean quarter = Math.abs(startRotation) == 90f;
+         final float sx = (float) (quarter ? from.height() : from.width()) / width;
+         final float sy = (float) (quarter ? from.width() : from.height()) / height;
+@@ -541,7 +542,8 @@ class PopUpAnimationController {
+                                 || !task.mSurfaceControl.isValid() || mFrameTransaction == null) return;
+                         MiniWindowRotationPolicy.frame(from.exactCenterX(), from.exactCenterY(),
+                                 to.exactCenterX(), to.exactCenterY(), width, height, sx, sy,
+-                                endScale, startRotation, (float) value.getAnimatedValue(), pose);
++                                endScale, startRotation, (float) value.getAnimatedValue(),
++                                display.left, display.top, display.right, display.bottom, pose);
+                         final SurfaceControl surface = task.mSurfaceControl;
+                         mFrameTransaction.setMatrix(surface, pose.a, pose.c, pose.b, pose.d)
+                                 .setPosition(surface, pose.x, pose.y)
+diff --git a/services/core/java/com/android/server/wm/PopUpWindowController.java b/services/core/java/com/android/server/wm/PopUpWindowController.java
+index 761318a42..bbcc8ab83 100644
+--- a/services/core/java/com/android/server/wm/PopUpWindowController.java
++++ b/services/core/java/com/android/server/wm/PopUpWindowController.java
+@@ -371,6 +371,10 @@ public class PopUpWindowController {
+     }
+ 
+     void moveActivityTaskToBack(Task task, int reason) {
++        moveActivityTaskToBack(task, reason, null);
++    }
++
++    private void moveActivityTaskToBack(Task task, int reason, Runnable afterClose) {
+         synchronized (mAtmService.mGlobalLock) {
+             final Task target = task != null ? task.getRootTask() : null;
+             if (target == null || !target.isAttached()
+@@ -392,8 +396,8 @@ public class PopUpWindowController {
+                             if (!target.movePopUpTaskToBack(
+                                     () -> isCurrentPopUpExit(target, token, mode),
+                                     moved -> onPopUpTaskMoveCompleted(
+-                                            target, token, mode, reason, moved))) {
+-                                onPopUpTaskMoveCompleted(target, token, mode, reason, false);
++                                            target, token, mode, reason, moved, afterClose))) {
++                                onPopUpTaskMoveCompleted(target, token, mode, reason, false, afterClose);
+                             }
+                         }
+                     });
+@@ -402,6 +406,11 @@ public class PopUpWindowController {
+ 
+     private void onPopUpTaskMoveCompleted(Task target, Object token, int mode,
+             int reason, boolean moved) {
++        onPopUpTaskMoveCompleted(target, token, mode, reason, moved, null);
++    }
++
++    private void onPopUpTaskMoveCompleted(Task target, Object token, int mode,
++            int reason, boolean moved, Runnable afterClose) {
+         synchronized (mAtmService.mGlobalLock) {
+             if (!isCurrentPopUpExit(target, token, mode)) return;
+             if (!moved) {
+@@ -412,20 +421,49 @@ public class PopUpWindowController {
+             }
+             // Start cleanup only after the native move actually executes, not when queued.
+             mHandler.postDelayed(() -> {
++                final boolean closed;
+                 synchronized (mAtmService.mGlobalLock) {
+                     if (!isCurrentPopUpExit(target, token, mode)) return;
+                     try {
+-                        tryExitPopUpView(target, true, true, reason != MOVE_TO_BACK_NEW_PIN);
++                        closed = tryExitPopUpView(target, true, true, reason != MOVE_TO_BACK_NEW_PIN);
+                     } finally {
+                         if (mPendingPopUpExits.get(target) == token) {
+                             mPendingPopUpExits.remove(target);
+                         }
+                     }
+                 }
++                // Package/role lookups and AM acquire other system locks. Never
++                // run them from inside the WM critical section above.
++                if (closed && afterClose != null) afterClose.run();
+             }, EXIT_POP_UP_DELAY);
+         }
+     }
+ 
++    void closeMiniWindowAndStopApp(Task task) {
++        synchronized (mAtmService.mGlobalLock) {
++            final Task target = task != null ? task.getRootTask() : null;
++            final ActivityRecord top = target != null ? target.topRunningActivity() : null;
++            if (top == null || !target.isAttached()
++                    || !target.getWindowConfiguration().isMiniExtWindowMode()) return;
++            final String pkg = top.packageName;
++            final int uid = top.info.applicationInfo.uid, userId = top.mUserId;
++            mHandler.post(() -> {
++                final boolean allowed = MiniWindowAppStopper.allowed(mContext, pkg, uid, userId);
++                synchronized (mAtmService.mGlobalLock) {
++                    final ActivityRecord current = target.topRunningActivity();
++                    if (!target.isAttached() || current == null || current.mUserId != userId
++                            || current.info.applicationInfo.uid != uid || !pkg.equals(current.packageName)
++                            || !target.getWindowConfiguration().isMiniExtWindowMode()
++                            || isPopUpTaskExiting(target)) return;
++                    moveActivityTaskToBack(target, MOVE_TO_BACK_FROM_LEAVE_BUTTON,
++                            allowed ? () -> MiniWindowAppStopper.stopAfterClosed(
++                                    mService, target, pkg, uid, userId)
++                                    : () -> MiniWindowAppStopper.protectedNotice(mContext));
++                }
++            });
++        }
++    }
++
+ 
+     boolean isPopUpTaskExiting(Task task) {
+         if (mAtmService == null || task == null) return false;
+diff --git a/services/core/java/com/android/server/wm/Task.java b/services/core/java/com/android/server/wm/Task.java
+index f2709d819..c5909a4a6 100644
+--- a/services/core/java/com/android/server/wm/Task.java
++++ b/services/core/java/com/android/server/wm/Task.java
+@@ -2224,6 +2224,11 @@ class Task extends TaskFragment {
+         final int prevWindowingMode = getWindowingMode();
+         final boolean prevIsAlwaysOnTop = isAlwaysOnTop();
+         final int prevRotation = getWindowConfiguration().getRotation();
++        final int parentRotation = newParentConfig.windowConfiguration.getRotation();
++        if (WindowConfiguration.isMiniExtWindowMode(prevWindowingMode)
++                && prevRotation >= 0 && parentRotation >= 0 && prevRotation != parentRotation) {
++            mWindowContainerExt.getTaskWindowSurfaceInfo().prepareMiniBufferSnapshot();
++        }
+         final Rect newBounds = mTmpRect;
+         // Initialize the new bounds by previous bounds as the input and output for calculating
+         // override bounds in pinned (pip) or split-screen mode.
+diff --git a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+index ae8fcface..45965b438 100644
+--- a/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
++++ b/services/core/java/com/android/server/wm/TaskWindowSurfaceInfo.java
+@@ -521,6 +521,16 @@ class TaskWindowSurfaceInfo {
+     private Rect mPendingDisplayPresentation;
+     private float mPendingDisplayRotation;
+     private final Rect mLastMiniSurfaceBounds = new Rect();
++    private MiniWindowBufferSnapshot mMiniBufferSnapshot;
++
++    void prepareMiniBufferSnapshot() {
++        if (mMiniBufferSnapshot == null) mMiniBufferSnapshot = new MiniWindowBufferSnapshot(mTask);
++        mMiniBufferSnapshot.capture(getWindowSurfaceRealScale(), mTask.getSyncTransaction());
++    }
++
++    private void releaseMiniBufferSnapshot(SurfaceControl.Transaction t) {
++        if (mMiniBufferSnapshot != null) mMiniBufferSnapshot.release(t);
++    }
+ 
+     // Called while building the transition finish transaction, under WM lock.
+     // Use parent coordinates after reparent, never the transition-root offset.
+@@ -551,9 +561,12 @@ class TaskWindowSurfaceInfo {
+         final float sx = (float) (quarter ? from.height() : from.width()) / bounds.width();
+         final float sy = (float) (quarter ? from.width() : from.height()) / bounds.height();
+         final MiniWindowRotationPolicy.Pose pose = new MiniWindowRotationPolicy.Pose();
++        final Rect display = new Rect();
++        mTask.mDisplayContent.getBounds(display);
+         MiniWindowRotationPolicy.frame(from.exactCenterX(), from.exactCenterY(),
+                 from.exactCenterX(), from.exactCenterY(), bounds.width(), bounds.height(),
+-                sx, sy, getWindowSurfaceRealScale(), mPendingDisplayRotation, 0f, pose);
++                sx, sy, getWindowSurfaceRealScale(), mPendingDisplayRotation, 0f,
++                display.left, display.top, display.right, display.bottom, pose);
+         // SurfaceControl's float overload orders skew-Y before skew-X.
+         t.setMatrix(surface, pose.a, pose.c, pose.b, pose.d)
+                 .setPosition(surface, pose.x - parentX, pose.y - parentY)
+@@ -635,6 +648,7 @@ class TaskWindowSurfaceInfo {
+         final boolean isPrevMiniWindow = WindowConfiguration.isMiniExtWindowMode(preWindowMode);
+         final boolean isPrevPopUpWindow = WindowConfiguration.isPopUpWindowMode(preWindowMode);
+         if (isPrevMiniWindow && !isMiniWindow) {
++            releaseMiniBufferSnapshot(mTask.getSyncTransaction());
+             cancelPendingDisplayPresentation();
+             mLastMiniSurfaceBounds.setEmpty();
+             mMiniWindowCompact = false;
+@@ -907,6 +921,7 @@ class TaskWindowSurfaceInfo {
+     void onPrepareSurfaces(SurfaceControl.Transaction t) {
+         if (!mTask.isVisibleRequested()
+                 || PopUpWindowController.getInstance().isPopUpTaskExiting(mTask)) {
++            releaseMiniBufferSnapshot(t);
+             invalidateSurfaceGeometry();
+             return;
+         }
+@@ -931,6 +946,10 @@ class TaskWindowSurfaceInfo {
+                 || (winConfig.isMiniExtWindowMode()
+                         && mTask.mTransitionController.isCollecting(mTask))
+                 || mTask.mTransitionController.isPlaying();
++        if (mMiniBufferSnapshot != null) {
++            mMiniBufferSnapshot.prepare(t, hasAnimationLeash || mIsDragging
++                    || mPendingDisplayPresentation != null);
++        }
+         // Pending presentation commands and collected Shell transitions already
+         // own the next geometry. Do not expose the final size before their first
+         // frame, then jump backwards when the animation finally starts.
+@@ -957,7 +976,8 @@ class TaskWindowSurfaceInfo {
+                     applyMiniRotationStart(t, mTask.mSurfaceControl, from, 0, 0);
+                     mPopUpAnimationController.playMiniRotationPresentationAnimation(
+                             from, getTaskWindowSurfaceBounds(), taskBounds.width(),
+-                            taskBounds.height(), rotation, getWindowSurfaceRealScale());
++                            taskBounds.height(), rotation, getWindowSurfaceRealScale(),
++                            new Rect(mTask.mDisplayContent.getBounds()));
+                     updateMiniWindowInput();
+                 } else {
+                     t.setPosition(mTask.mSurfaceControl, from.left, from.top)
+diff --git a/services/core/java/com/android/server/wm/WindowContainerExt.java b/services/core/java/com/android/server/wm/WindowContainerExt.java
+index a668e2f1f..b9ea65dcc 100644
+--- a/services/core/java/com/android/server/wm/WindowContainerExt.java
++++ b/services/core/java/com/android/server/wm/WindowContainerExt.java
+@@ -238,6 +238,10 @@ class WindowContainerExt implements SurfaceFreezerExt.Freezable, SurfaceAnimator
+                 || mTaskWindowSurfaceInfo == null || !mTransitionController.isCollecting()
+                 || (!WindowConfiguration.isPopUpWindowMode(previousMode)
+                         && !WindowConfiguration.isPopUpWindowMode(nextMode))) return;
++        if (!WindowConfiguration.isMiniExtWindowMode(previousMode)
++                && WindowConfiguration.isMiniExtWindowMode(nextMode)) {
++            mTaskWindowSurfaceInfo.prepareMiniBufferSnapshot();
++        }
+         // ActivityStarter and organizer WCTs do not call our prepareTransition.
+         // Capture before Task resolves its new bounds and resets compact state;
+         // leave token ownership to the original transition caller.
