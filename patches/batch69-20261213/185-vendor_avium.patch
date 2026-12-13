@@ -1,0 +1,85 @@
+diff --git a/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-clone.xml b/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-clone.xml
+index 7fa88c27a07f3a0b1608e168d129d9d784da63cb..3da02ad2276cdf15c24d9fdef7b9e11b235fb7b8 100644
+--- a/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-clone.xml
++++ b/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-clone.xml
+@@ -195,6 +195,12 @@
+     <install-in-user-type package="com.android.messaging">
+         <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
+     </install-in-user-type>
++    <install-in-user-type package="com.google.android.accessibility.switchaccess">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
+     <install-in-user-type package="com.google.android.apps.maps">
+         <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
+     </install-in-user-type>
+@@ -207,12 +213,42 @@
+     <install-in-user-type package="com.google.android.apps.photos">
+         <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
+     </install-in-user-type>
++    <install-in-user-type package="com.google.android.apps.turbo">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.apps.wellbeing">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.as">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.as.oss">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
+     <install-in-user-type package="com.google.android.calculator">
+         <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
+     </install-in-user-type>
+     <install-in-user-type package="com.google.android.calendar">
+         <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
+     </install-in-user-type>
++    <install-in-user-type package="com.google.android.configupdater">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
+     <install-in-user-type package="com.google.android.contacts">
+         <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
+     </install-in-user-type>
+@@ -225,6 +261,24 @@
+     <install-in-user-type package="com.google.android.gm">
+         <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
+     </install-in-user-type>
++    <install-in-user-type package="com.google.android.marvin.talkback">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.partnersetup">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.audio.hearing.visualization.accessibility.scribe">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
+     <install-in-user-type package="com.star.moment">
+         <install-in user-type="FULL" />
+         <install-in user-type="PROFILE" />

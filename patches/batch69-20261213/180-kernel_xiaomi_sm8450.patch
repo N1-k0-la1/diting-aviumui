@@ -1,0 +1,14 @@
+diff --git a/fs/notify/fdinfo.c b/fs/notify/fdinfo.c
+index 765b50aeadd28b9718ec7d60bbdb2bbc2ede6e37..b05ba361225037e30c760e45ae1c015d8c460908 100644
+--- a/fs/notify/fdinfo.c
++++ b/fs/notify/fdinfo.c
+@@ -38,7 +38,8 @@ static void show_fdinfo(struct seq_file *m, struct file *f,
+ }
+ 
+ #if defined(CONFIG_EXPORTFS)
+-static void show_mark_fhandle(struct seq_file *m, struct inode *inode)
++/* Keep a kallsyms entry under full LTO: KernelSU/KASUMI probes this helper. */
++static noinline void show_mark_fhandle(struct seq_file *m, struct inode *inode)
+ {
+ 	struct {
+ 		struct file_handle handle;

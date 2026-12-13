@@ -1,0 +1,21 @@
+diff --git a/BoardConfig.mk b/BoardConfig.mk
+index 3981a8d6550bc608bb912688f159242ea8015fba..53b1622718e3833e4f95101b7ff90edfc1c8788e 100644
+--- a/BoardConfig.mk
++++ b/BoardConfig.mk
+@@ -27,5 +27,9 @@ TARGET_ODM_PROP += $(DEVICE_PATH)/properties/odm.prop
+ TARGET_SYSTEM_PROP += $(DEVICE_PATH)/properties/system.prop
+ TARGET_VENDOR_PROP += $(DEVICE_PATH)/properties/vendor.prop
+ 
++# Recovery touchscreen module policy (skip automatic Goodix firmware flashing in recovery)
++BOARD_VENDOR_RAMDISK_KERNEL_MODULES_OPTIONS_FILE := \
++    $(DEVICE_PATH)/modules.options.recovery
++
+ # Screen density
+ TARGET_SCREEN_DENSITY := 480
+diff --git a/modules.options.recovery b/modules.options.recovery
+new file mode 100644
+index 0000000000000000000000000000000000000000..c749631455926cdd81b3320ea01ce68e0705296c
+--- /dev/null
++++ b/modules.options.recovery
+@@ -0,0 +1 @@
++options goodix_core recovery_no_flash=1

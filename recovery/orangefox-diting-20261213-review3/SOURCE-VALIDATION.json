@@ -1,0 +1,16 @@
+{
+  "all_passed": true,
+  "projects": [
+    {
+      "project": "device/xiaomi/diting",
+      "tree_sha1": "25c34bafa1917d280b5765a7e820a0be3c500613",
+      "exact_git_tree_match": true
+    },
+    {
+      "project": "bootable/recovery",
+      "tree_sha1": "9310770ae9854d0580811e7eb0cb232376263b9b",
+      "exact_git_tree_match": true
+    }
+  ],
+  "validation_scope": "Local upstream index replay including modes and deletions. No remote rebuild."
+}

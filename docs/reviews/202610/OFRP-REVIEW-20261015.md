@@ -1,7 +1,7 @@
 # OFRP 源码审查修复：review1
 
 本轮核实并修复 Recovery 的 USB 配置、触控唤醒、语言资源和更新安装器问题。新增源码包为
-[`recovery/orangefox-diting-20261015-review1`](recovery/orangefox-diting-20261015-review1/README.md)。
+[`recovery/orangefox-diting-20261015-review1`](../../../recovery/orangefox-diting-20261015-review1/README.md)。
 历史已测试镜像、历史补丁、历史源码清单和二进制哈希保持不变。
 
 新版是待实机验收的测试候选；旧版的启动、解密、安装成功记录不能算作新版的验证结果。

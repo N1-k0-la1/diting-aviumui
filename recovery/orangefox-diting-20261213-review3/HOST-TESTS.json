@@ -1,0 +1,24 @@
+{
+  "passed": true,
+  "projects": [
+    {
+      "path": "device/xiaomi/diting",
+      "commit": "ad81ae9b2516fa0b1f159a65a5e6a6060ce5b953"
+    },
+    {
+      "path": "bootable/recovery",
+      "commit": "02d54390218ff5988c1f67fdb41e24ee1b41a703"
+    }
+  ],
+  "aliases": "22 device alias acceptance/rejection cases passed\n",
+  "module_loader": {
+    "passed": true,
+    "boardconfig_checked": true,
+    "output": [
+      "PASS case 1: dedupe_and_hyphen_underscore_normalization",
+      "PASS case 2: all_loaded_early_return_false_no_leak",
+      "PASS case 3: duplicate_normalized_entries_erased",
+      "ALL 3 OFRP KERNEL_MODULE_LOADER HOST TESTS PASSED!"
+    ]
+  }
+}

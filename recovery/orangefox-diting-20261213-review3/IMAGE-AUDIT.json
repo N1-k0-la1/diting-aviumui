@@ -1,0 +1,15 @@
+{
+  "image_file": "OrangeFox-diting-ditingp-20261213-review3.img",
+  "image_sha256": "d14400c6aea1592a2b96833e1d85fcc9ebf5a45cd6f630b5e2ebbe23e2cbf59f",
+  "image_bytes": 104857600,
+  "header_version": 4,
+  "standalone_kernel_size": 0,
+  "avb_embedded_signature_and_hash_verified": true,
+  "avb_footer_partition": "recovery",
+  "ramdisk_entries": 4130,
+  "bundled_ko_files": [],
+  "banned_goodix_module_requests_absent": true,
+  "required_vendor_module_requests_present": true,
+  "essential_scripts_present": true,
+  "postinstall_fstab_lf_verified": true
+}

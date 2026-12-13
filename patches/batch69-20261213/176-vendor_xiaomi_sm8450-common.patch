@@ -1,0 +1,14 @@
+diff --git a/dolby-vision/sepolicy/hal_dvs.te b/dolby-vision/sepolicy/hal_dvs.te
+index 24907b880161d2e23c029b54d6c054a2cd47d262..e621ba512dab163b4c052e6e8bc133e108c5bd03 100644
+--- a/dolby-vision/sepolicy/hal_dvs.te
++++ b/dolby-vision/sepolicy/hal_dvs.te
+@@ -14,6 +14,9 @@ allow hal_dvs_default fwk_sensor_service:service_manager find;
+ allow hal_dvs_default vendor_sysfs_graphics:dir r_dir_perms;
+ allow hal_dvs_default vendor_sysfs_graphics:file r_file_perms;
+ vendor_internal_prop(vendor_dolbyv_prop)
++# /vendor/build.prop is permission-checked as vendor_init before boot properties load.
++# HWC must see the opt-in ro.vendor.dolbyvision.enabled value on its first query.
++set_prop(vendor_init, vendor_dolbyv_prop)
+ set_prop(hal_dvs_default, vendor_dolbyv_prop)
+ get_prop(hal_graphics_composer_default, vendor_dolbyv_prop)
+ get_prop(mediacodec, vendor_dolbyv_prop)

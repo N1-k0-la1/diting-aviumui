@@ -1,0 +1,15 @@
+diff --git a/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/SwipeToHoldTracker.java b/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/SwipeToHoldTracker.java
+index 57bf5103560dfb8025176e68b65dff199c71004f..2449237574a56ebda148d04d8e6e85da7130acfc 100644
+--- a/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/SwipeToHoldTracker.java
++++ b/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/SwipeToHoldTracker.java
+@@ -31,7 +31,9 @@ final class SwipeToHoldTracker {
+         final float vertical = Math.abs(y - mStartY);
+         if (!Float.isFinite(x) || !Float.isFinite(y) || time < mDownTime
+                 || time - mDownTime > 1600 || inward < -8 * mDensity
+-                || vertical > Math.max(16 * mDensity, Math.abs(inward) * .5f)) {
++                // Accept thumb diagonals through about 51 degrees, including 45 degrees.
++                // Pure/steep vertical scrolling still cancels before ownership.
++                || vertical > Math.max(16 * mDensity, Math.abs(inward) * 1.25f)) {
+             reset();
+             return;
+         }

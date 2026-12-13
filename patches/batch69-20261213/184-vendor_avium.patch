@@ -1,0 +1,132 @@
+diff --git a/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-clone.xml b/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-clone.xml
+index a429aa309f4b0a04b25d8db20a5920e489584f3a..7fa88c27a07f3a0b1608e168d129d9d784da63cb 100644
+--- a/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-clone.xml
++++ b/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-clone.xml
+@@ -13,31 +13,7 @@
+      See the License for the specific language governing permissions and
+      limitations under the License.
+ -->
+-<!--
+-  Explicit system package allowlist for the clone profile
+-  (android.os.usertype.profile.CLONE).
+-
+-  The implicit allowlist (config_userTypePackageWhitelistMode bit 4) is not applied to the clone
+-  profile, so it only receives:
+-    - packages explicitly allowlisted for it here or in other preinstalled-packages-*.xml files
+-      (e.g. "android", SettingsProvider, Telephony/Calendar/Downloads providers, MmsService, MTP);
+-    - APEX packages;
+-    - overlays whose target package is installable on it.
+-  Packages explicitly denylisted for CLONE elsewhere stay denylisted (denylisting always wins), e.g.
+-  MediaProvider, DocumentsUI and the Play Store, which the clone profile reaches through the
+-  parent via the default cross-profile intent filters.
+-
+-  Apps the user clones (Settings > Cloned apps) are installed with installExistingPackageAsUser
+-  and do not need to be listed.
+-
+-  IMPORTANT: every package listed here was previously not mentioned in any allowlist and was
+-  therefore implicitly installed on all user types. Mentioning a package disables implicit
+-  allowlisting for it on every user type, so each entry lists SYSTEM, FULL and PROFILE (which
+-  includes CLONE) to keep it on the system user, secondary users, guests, work profiles and
+-  private space exactly as before, while adding it to the clone profile.
+-
+-  Documentation at frameworks/base/data/etc/preinstalled-packages-platform.xml
+--->
++<!-- Keep existing base-type grants. Clone exclusions below opt in to OTA cleanup individually. -->
+ <config>
+     <!-- Contacts and call log: the clone profile redirects queries to the parent's provider,
+          which requires the provider to be installed in the clone profile. -->
+@@ -198,4 +174,94 @@
+         <install-in user-type="FULL" />
+         <install-in user-type="PROFILE" />
+     </install-in-user-type>
++    <install-in-user-type package="com.android.calculator2">
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.android.chrome">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.android.contacts">
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.android.deskclock">
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.android.dialer">
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.android.messaging">
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.apps.maps">
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.apps.messaging">
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.apps.nbu.files">
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.apps.photos">
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.calculator">
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.calendar">
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.contacts">
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.deskclock">
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.dialer">
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.gm">
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.star.moment">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="id.avium.aviumnotes">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="im.angry.openeuicc">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="mark.via.gp">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="org.lineageos.aperture">
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="org.lineageos.etar">
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="org.lineageos.glimpse">
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="org.lineageos.recorder">
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="org.lineageos.twelve">
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
+ </config>

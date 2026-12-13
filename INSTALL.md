@@ -1,6 +1,6 @@
-# 安装说明 · batch59 / 20261108
+# 安装说明 · batch69 / 20261213
 
-[当前文件/哈希](docs/releases/batch59-20261108/ARTIFACTS.json) · [版本说明](docs/releases/batch59-20261108/README.md)
+[当前文件/哈希](docs/releases/batch69-20261213/ARTIFACTS.json) · [SHA256SUMS](docs/releases/batch69-20261213/SHA256SUMS) · [版本说明](docs/releases/batch69-20261213/README.md) · [故障排查](docs/guides/TROUBLESHOOTING.md)
 
 本说明以维护者网盘成品目录为工作目录，该目录包含完整 ROM、配套镜像和本批 `MANIFEST.json`。
 GitHub 仓库根目录的 `MANIFEST.json` 是 batch14 历史资料，不能替代本批成品目录随附的清单。
@@ -8,6 +8,7 @@ GitHub 仓库根目录的 `MANIFEST.json` 是 batch14 历史资料，不能替�
 适用 Xiaomi 12T Pro / Redmi K50 Ultra（diting 系列），需要已解锁 Bootloader。禁止重新上锁。
 先备份照片、文档、验证器与重要应用数据。首次迁移的 Format Data 会清空内部存储；备份应放电脑/外置存储。
 本目录不会自动执行刷机、清除数据或重启。
+Windows 用户请使用本仓库最新 [Install-Recovery.ps1](Install-Recovery.ps1)（SHA-256 `71d94d0fb1a0541195089dcdce8afe3ff2e2e6c25d21e0466059f786f407c9df`）：按 UTF-8 读取清单，支持 GMS/Vanilla 双版本结构，并核对路径、大小与 SHA-256。默认只读。
 
 ## 从此前本项目 ROM 升级
 
@@ -22,7 +23,7 @@ GMS/Vanilla 跨系列保留数据切换未验证，不按普通同系列升级�
 ## 从其他 ROM 首次迁移
 
 本机有独立 Recovery 分区，OFRP 镜像不带完整的系统启动环境；只刷一个 OFRP 不等于完成首次迁移。
-按 OFRP-INSTALL.md 核对配套镜像、准备启动环境并进入 OFRP。先确认触摸与 USB 正常，再进行所需的数据格式化及整包安装。
+按 [OFRP-INSTALL.md](OFRP-INSTALL.md) 核对配套镜像（OrangeFox review3 必须配合同变体 batch69 的 `vendor_boot.img`）、准备启动环境并进入 OFRP。先确认触摸与 USB 正常，再进行所需的数据格式化及整包安装。
 不要擦除 persist、modemst、eSIM 数据或手动格式化 system/vendor 等动态分区。
 不要在 OTA 安装和合并过程中手动切换槽位。
 

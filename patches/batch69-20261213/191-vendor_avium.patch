@@ -1,0 +1,69 @@
+diff --git a/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-clone.xml b/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-clone.xml
+index c547f93815b045d912a3cf4b5421bfb31f1e062c..716b2cabc0d69d45fcd869ef5ee2e0ed50dc17fb 100644
+--- a/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-clone.xml
++++ b/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-clone.xml
+@@ -207,6 +207,12 @@
+     <install-in-user-type package="com.android.messaging">
+         <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
+     </install-in-user-type>
++    <install-in-user-type package="com.google.android.accessibility.soundamplifier">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
+     <install-in-user-type package="com.google.android.accessibility.switchaccess">
+         <install-in user-type="FULL" />
+         <install-in user-type="PROFILE" />
+@@ -225,6 +231,12 @@
+     <install-in-user-type package="com.google.android.apps.photos">
+         <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
+     </install-in-user-type>
++    <install-in-user-type package="com.google.android.apps.setupwizard.searchselector">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
+     <install-in-user-type package="com.google.android.apps.turbo">
+         <install-in user-type="FULL" />
+         <install-in user-type="PROFILE" />
+@@ -237,6 +249,12 @@
+         <install-in user-type="SYSTEM" />
+         <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
+     </install-in-user-type>
++    <install-in-user-type package="com.google.android.apps.work.clouddpc">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
+     <install-in-user-type package="com.google.android.as">
+         <install-in user-type="FULL" />
+         <install-in user-type="PROFILE" />
+@@ -273,6 +291,12 @@
+     <install-in-user-type package="com.google.android.gm">
+         <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
+     </install-in-user-type>
++    <install-in-user-type package="com.google.android.markup">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
+     <install-in-user-type package="com.google.android.marvin.talkback">
+         <install-in user-type="FULL" />
+         <install-in user-type="PROFILE" />
+@@ -285,6 +309,12 @@
+         <install-in user-type="SYSTEM" />
+         <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
+     </install-in-user-type>
++    <install-in-user-type package="com.google.android.printservice.recommendation">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
+     <install-in-user-type package="com.google.audio.hearing.visualization.accessibility.scribe">
+         <install-in user-type="FULL" />
+         <install-in user-type="PROFILE" />

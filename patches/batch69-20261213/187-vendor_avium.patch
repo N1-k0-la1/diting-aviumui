@@ -1,0 +1,36 @@
+diff --git a/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-clone.xml b/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-clone.xml
+index 3da02ad2276cdf15c24d9fdef7b9e11b235fb7b8..c547f93815b045d912a3cf4b5421bfb31f1e062c 100644
+--- a/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-clone.xml
++++ b/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-clone.xml
+@@ -192,6 +192,18 @@
+     <install-in-user-type package="com.android.dialer">
+         <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
+     </install-in-user-type>
++    <install-in-user-type package="com.android.hotwordenrollment.okgoogle">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
++    <install-in-user-type package="com.android.hotwordenrollment.xgoogle">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
+     <install-in-user-type package="com.android.messaging">
+         <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
+     </install-in-user-type>
+@@ -303,6 +315,12 @@
+         <install-in user-type="SYSTEM" />
+         <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
+     </install-in-user-type>
++    <install-in-user-type package="org.calyxos.backup.contacts">
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++        <install-in user-type="SYSTEM" />
++        <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
++    </install-in-user-type>
+     <install-in-user-type package="org.lineageos.aperture">
+         <do-not-install-in user-type="android.os.usertype.profile.CLONE" remove-on-upgrade="true" />
+     </install-in-user-type>

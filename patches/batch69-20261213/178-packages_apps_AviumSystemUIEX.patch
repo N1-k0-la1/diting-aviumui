@@ -1,0 +1,94 @@
+diff --git a/app/src/main/java/org/avium/systemuiex/service/GestureService.kt b/app/src/main/java/org/avium/systemuiex/service/GestureService.kt
+index e02ea8f8a13eae69da363a6e9c538f528325a193..84b0141b581b4cc4376c6fbcacd2169018d73111 100644
+--- a/app/src/main/java/org/avium/systemuiex/service/GestureService.kt
++++ b/app/src/main/java/org/avium/systemuiex/service/GestureService.kt
+@@ -103,13 +103,19 @@ class GestureService : Service() {
+ 
+         val notification = createNotification()
+         startForeground(NOTIFICATION_ID, notification)
+-        if (intent.getBooleanExtra("edgeSidebar", false)) {
+-            OverlayManager.hide()
+-            org.avium.systemuiex.ui.overlay.EdgeSidebarOverlay.show(this, isLeft)
+-        } else {
+-            org.avium.systemuiex.ui.overlay.EdgeSidebarOverlay.hide()
+-            OverlayManager.show(this, isLeft, touchX, touchY)
++        // Both gesture regions use the same original panel and its duplicate-window guard.
++        // Remove any legacy shortcut overlay before opening the shared global sidebar.
++        OverlayManager.hide()
++        try {
++            startActivity(Intent().setClassName("com.sunshine.freeform",
++                "com.sunshine.freeform.ui.floating.FloatingActivity")
++                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
++        } catch (e: android.content.ActivityNotFoundException) {
++            android.util.Log.w("GestureService", "Global sidebar entry unavailable", e)
++        } catch (e: SecurityException) {
++            android.util.Log.w("GestureService", "Global sidebar entry denied", e)
+         }
++        stopSelf(startId)
+         return START_NOT_STICKY
+     }
+ 
+@@ -148,13 +154,11 @@ class GestureService : Service() {
+     override fun onDestroy() {
+         super.onDestroy()
+         OverlayManager.hide()
+-        org.avium.systemuiex.ui.overlay.EdgeSidebarOverlay.hide()
+     }
+ 
+     override fun onTaskRemoved(rootIntent: Intent?) {
+         super.onTaskRemoved(rootIntent)
+         OverlayManager.hide()
+-        org.avium.systemuiex.ui.overlay.EdgeSidebarOverlay.hide()
+         stopSelf()
+     }
+ }
+\ No newline at end of file
+diff --git a/app/src/main/res/values-zh-rHK/mini_window_edge_gestures.xml b/app/src/main/res/values-zh-rHK/mini_window_edge_gestures.xml
+index e69491716894700917db6580c3be14b5c288c47c..1bbe41df8f03a88f1e03b93cc9762d0caa0218f9 100644
+--- a/app/src/main/res/values-zh-rHK/mini_window_edge_gestures.xml
++++ b/app/src/main/res/values-zh-rHK/mini_window_edge_gestures.xml
+@@ -2,6 +2,6 @@
+ <!-- SPDX-License-Identifier: Apache-2.0 -->
+ <resources>
+     <string name="mini_edge_hold_title">側邊內滑停留</string>
+-    <string name="mini_edge_hold_summary">從螢幕任一側向內滑動並稍作停留，開啟小視窗應用程式列；快速滑動仍為返回。預設關閉。</string>
++    <string name="mini_edge_hold_summary">從任一側邊緣向內直滑或斜滑約45°，停留片刻開啟原有全域側邊欄，沿用原應用程式清單及設定；快速滑動仍為返回。預設關閉。</string>
+     <string name="edge_sidebar_more">更多應用程式</string>
+ </resources>
+diff --git a/app/src/main/res/values-zh/mini_window_edge_gestures.xml b/app/src/main/res/values-zh/mini_window_edge_gestures.xml
+index e5d0f565484b33573bce6cba4a55ec0e18ddae33..50b36f238d5c4e4f101e0c6994387d4a72dd7455 100644
+--- a/app/src/main/res/values-zh/mini_window_edge_gestures.xml
++++ b/app/src/main/res/values-zh/mini_window_edge_gestures.xml
+@@ -2,6 +2,6 @@
+ <!-- SPDX-License-Identifier: Apache-2.0 -->
+ <resources>
+     <string name="mini_edge_hold_title">侧边内划悬停</string>
+-    <string name="mini_edge_hold_summary">从屏幕任一侧向内滑动并稍作停顿，打开小窗应用栏；快速滑动仍为返回。默认关闭。</string>
++    <string name="mini_edge_hold_summary">从任一侧边缘向内直划或斜划约45°，停住片刻打开原有全局侧边栏，沿用原应用列表和设置；快速划动仍为返回。默认关闭。</string>
+     <string name="edge_sidebar_more">更多应用</string>
+ </resources>
+diff --git a/app/src/main/res/values-zh/strings.xml b/app/src/main/res/values-zh/strings.xml
+index 76f13cd5415eead717a30c710c002c155491d176..60e25d471d8cf5e3cf15f58a98e2d615b6a2a8dc 100644
+--- a/app/src/main/res/values-zh/strings.xml
++++ b/app/src/main/res/values-zh/strings.xml
+@@ -31,7 +31,7 @@
+     <string name="popup_notification_landscape_title">通知 → 小窗（横屏）</string>
+     <string name="popup_notification_landscape_summary">横屏模式下点击通知时以小窗打开应用。</string>
+     <string name="popup_gesture">底角内划悬停</string>
+-    <string name="popup_gesture_summary">从系统导航区上方的左右屏幕边缘内划并稍作停顿，打开快捷菜单；导航区保留切换应用与助手手势。</string>
++    <string name="popup_gesture_summary">不要从底部导航条起手。在左或右侧边缘、导航条上方约一个指尖高处向屏幕内划，可斜划约45°，停住片刻打开快捷菜单。下方可调整触发区域宽高。</string>
+     
+     <string name="app_launch_mode_title">应用启动方式</string>
+     <string name="app_launch_mode_bubble">气泡窗口</string>
+diff --git a/app/src/main/res/values/mini_window_edge_gestures.xml b/app/src/main/res/values/mini_window_edge_gestures.xml
+index 3209c94af1165ed6439c15143d64cc61e54776e3..6cde59e715dbb3b40d021d4259648d0d1ffe0fe6 100644
+--- a/app/src/main/res/values/mini_window_edge_gestures.xml
++++ b/app/src/main/res/values/mini_window_edge_gestures.xml
+@@ -2,6 +2,6 @@
+ <!-- SPDX-License-Identifier: Apache-2.0 -->
+ <resources>
+     <string name="mini_edge_hold_title">Edge swipe and hold</string>
+-    <string name="mini_edge_hold_summary">Swipe inward from either side and pause to open app shortcuts. Quick swipes still go back. Disabled by default.</string>
++    <string name="mini_edge_hold_summary">Swipe inward from either side, straight or diagonally at about 45 degrees, and pause to open the existing global sidebar with its app list and settings. Quick swipes still go back. Disabled by default.</string>
+     <string name="edge_sidebar_more">More apps</string>
+ </resources>

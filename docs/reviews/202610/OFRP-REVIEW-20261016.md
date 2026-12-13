@@ -1,7 +1,7 @@
 # OFRP 第二轮核实与修复（review2）
 
 基于 review1 的实际设备树、Recovery 核心、Android 16 init/构建系统/驱动和已打包镜像逐项核实。
-新增源码包在 [`recovery/orangefox-diting-20261016-review2`](recovery/orangefox-diting-20261016-review2/README.md)。
+新增源码包在 [`recovery/orangefox-diting-20261016-review2`](../../../recovery/orangefox-diting-20261016-review2/README.md)。
 历史补丁包、镜像、哈希及验收记录不改写；ROM 85 份补丁不变。新版仍须独立进行手机验收。
 
 ## 已确认并修复

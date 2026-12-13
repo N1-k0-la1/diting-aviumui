@@ -2,7 +2,7 @@
 
 This is the source for the review1 testing candidate, not a new hardware-qualified release.
 The previous tested image and its source stay in [the historical bundle](../orangefox-diting-20261010-bootctrl/README.md).
-See the [review and validation scope](../../OFRP-REVIEW-20261015.md) for every fix.
+See the [review and validation scope](../../docs/reviews/202610/OFRP-REVIEW-20261015.md) for every fix.
 No new boot, decryption, USB, touch, fastbootd or OTA installation result is inferred from that older image.
 
 ## Contents and provenance

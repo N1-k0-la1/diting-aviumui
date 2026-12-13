@@ -1,0 +1,275 @@
+diff --git a/services/core/java/com/android/server/pm/InstallPackageHelper.java b/services/core/java/com/android/server/pm/InstallPackageHelper.java
+index f3c62ebc4f4832eb0631a28fed0625e7107dc468..d7ce0a1cffbb494dbd764f913afa06aad57b5934 100644
+--- a/services/core/java/com/android/server/pm/InstallPackageHelper.java
++++ b/services/core/java/com/android/server/pm/InstallPackageHelper.java
+@@ -159,6 +159,7 @@ import android.util.SparseArray;
+ import android.util.SparseIntArray;
+ 
+ import com.android.internal.annotations.GuardedBy;
++import com.android.internal.annotations.VisibleForTesting;
+ import com.android.internal.content.F2fsUtils;
+ import com.android.internal.pm.parsing.PackageParser2;
+ import com.android.internal.pm.parsing.PackageParserException;
+@@ -1170,7 +1171,8 @@ final class InstallPackageHelper {
+                                 UserManager.DISALLOW_INSTALL_APPS)
+                                 || mPm.isUserRestricted(currentUserId,
+                                 UserManager.DISALLOW_DEBUGGING_FEATURES);
+-                if (installedForCurrentUser || !restrictedByPolicy) {
++                if (shouldInstallForUserOnAllUsersInstall(installedForCurrentUser,
++                        restrictedByPolicy, getUserInfoNoChecks(currentUserId))) {
+                     newUserIds.add(currentUserId);
+                 }
+             }
+@@ -1184,6 +1186,37 @@ final class InstallPackageHelper {
+         }
+     }
+ 
++    @Nullable
++    private UserInfo getUserInfoNoChecks(@UserIdInt int userId) {
++        return mInjector.getUserManagerInternal().getUserInfo(userId);
++    }
++
++    /**
++     * Returns whether an {@link PackageManager#INSTALL_ALL_USERS} install or update should leave
++     * the package installed for the given user.
++     *
++     * <p>Clone and private profiles only get a package that is explicitly installed for them
++     * (e.g. Settings &gt; Cloned apps, {@code installExistingPackageAsUser} or
++     * {@code pm install --user <id>}, none of which use this path). An all-users install, such as
++     * a plain {@code adb install} / {@code pm install}, therefore skips those profiles unless the
++     * package is already installed there, in which case it is updated as usual.
++     *
++     * @param installedForUser whether the package is already installed for the user
++     * @param restrictedByPolicy whether installs are restricted for the user by device policy
++     * @param userInfo the user, or {@code null} if unknown
++     */
++    @VisibleForTesting
++    static boolean shouldInstallForUserOnAllUsersInstall(boolean installedForUser,
++            boolean restrictedByPolicy, @Nullable UserInfo userInfo) {
++        if (installedForUser) {
++            return true;
++        }
++        if (restrictedByPolicy) {
++            return false;
++        }
++        return userInfo == null || !(userInfo.isCloneProfile() || userInfo.isPrivateProfile());
++    }
++
+     private void prepPerformDexoptIfNeeded(List<ReconciledPackage> reconciledPackages,
+             Runnable actionsAfterDexopt) {
+         List<CompletableFuture<Void>> completableFutures = new ArrayList<>();
+@@ -2673,7 +2706,8 @@ final class InstallPackageHelper {
+                                         UserManager.DISALLOW_INSTALL_APPS)
+                                 || mPm.isUserRestricted(currentUserId,
+                                         UserManager.DISALLOW_DEBUGGING_FEATURES);
+-                        if (installedForCurrentUser || !restrictedByPolicy) {
++                        if (shouldInstallForUserOnAllUsersInstall(installedForCurrentUser,
++                                restrictedByPolicy, getUserInfoNoChecks(currentUserId))) {
+                             ps.setInstalled(true, currentUserId);
+                             if (!installRequest.isApplicationEnabledSettingPersistent()) {
+                                 ps.setEnabled(COMPONENT_ENABLED_STATE_DEFAULT, currentUserId,
+diff --git a/services/core/java/com/android/server/pm/UserSystemPackageInstaller.java b/services/core/java/com/android/server/pm/UserSystemPackageInstaller.java
+index 1f2c15173b807a94ae8df3f78d928065bf64c12a..0fca27e515af936bba2ad0d1bc79fa02b45e36c7 100644
+--- a/services/core/java/com/android/server/pm/UserSystemPackageInstaller.java
++++ b/services/core/java/com/android/server/pm/UserSystemPackageInstaller.java
+@@ -25,6 +25,8 @@ import android.content.pm.PackageManagerInternal;
+ import android.content.res.Resources;
+ import android.os.SystemProperties;
+ import android.os.UserHandle;
++import android.os.UserManager;
++import android.text.TextUtils;
+ import android.util.ArrayMap;
+ import android.util.ArraySet;
+ import android.util.DebugUtils;
+@@ -80,10 +82,18 @@ import java.util.Set;
+  *     <li>Otherwise, the package is implicitly treated as denylisted for all users</li>
+  * </ul>
+  *
++ * <p>Exception: user types for which {@link #isStrictAllowlistUserType} is true (the
++ * {@link UserManager#USER_TYPE_PROFILE_CLONE clone profile}) never use the implicit allowlist.
++ * Only packages explicitly allowlisted for them are installed, plus runtime resource overlays
++ * that are not mentioned anywhere and whose target package is installable on that user type.
++ *
+  * <p>Packages are only installed/uninstalled by this mechanism when a new user is created or during
+  * an update. In the case of updates:<ul>
+  *     <li>new packages are (un)installed per the allowlist/denylist</li>
+- *     <li>pre-existing installed denylisted packages are never uninstalled</li>
++ *     <li>pre-existing installed denylisted packages are never uninstalled, except on strict
++ *     allowlist user types, where system packages that are not installable on that user type and
++ *     were not explicitly installed by the user ({@link PackageManager#INSTALL_REASON_USER})
++ *     are uninstalled</li>
+  *     <li>pre-existing not-installed allowlisted packages are only installed if the reason why they
+  *     had been previously uninstalled was due to UserSystemPackageInstaller</li>
+  * </ul>
+@@ -220,6 +230,9 @@ class UserSystemPackageInstaller {
+         // Install/uninstall system packages per user.
+         for (int userId : mUm.getUserIds()) {
+             final Set<String> userAllowlist = getInstallablePackagesForUserId(userId);
++            // Only meaningful while enforcing (userAllowlist != null).
++            final boolean strictUserType = userAllowlist != null
++                    && isStrictAllowlistUserType(mUm.getUserInfo(userId).userType);
+ 
+             pmInt.forEachPackageState(packageState -> {
+                 if (packageState.getPkg() == null || !packageState.isSystem()) {
+@@ -230,7 +243,8 @@ class UserSystemPackageInstaller {
+                         && !packageState.getTransientState().isHiddenUntilInstalled();
+                 if (packageState.getUserStateOrDefault(userId).isInstalled() != install
+                         && shouldChangeInstallationState(packageState, install, userId,
+-                        isFirstBoot, isConsideredUpgrade, preExistingPackages)) {
++                        isFirstBoot, isConsideredUpgrade, preExistingPackages,
++                        strictUserType)) {
+                     changesToCommit.add(userId, packageState.getPackageName(), install);
+                 }
+             });
+@@ -269,13 +283,16 @@ class UserSystemPackageInstaller {
+      *
+      * @param preOtaPkgs list of packages on the device prior to the upgrade.
+      *                   Cannot be null if isUpgrade is true.
++     * @param strictUserType whether the user's type is a strict allowlist user type, see
++     *                       {@link #isStrictAllowlistUserType}.
+      */
+     private static boolean shouldChangeInstallationState(PackageStateInternal packageState,
+                                                          boolean install,
+                                                          @UserIdInt int userId,
+                                                          boolean isFirstBoot,
+                                                          boolean isUpgrade,
+-                                                         @Nullable ArraySet<String> preOtaPkgs) {
++                                                         @Nullable ArraySet<String> preOtaPkgs,
++                                                         boolean strictUserType) {
+         if (install) {
+             // Only proceed with install if we are the only reason why it had been uninstalled.
+             return packageState.getUserStateOrDefault(userId).getUninstallReason()
+@@ -283,10 +300,28 @@ class UserSystemPackageInstaller {
+         } else {
+             // Only proceed with uninstall if the package is new to the device.
+             return isFirstBoot
+-                    || (isUpgrade && !preOtaPkgs.contains(packageState.getPackageName()));
++                    || (isUpgrade && !preOtaPkgs.contains(packageState.getPackageName()))
++                    || shouldUninstallFromStrictUserTypeOnUpgrade(strictUserType, isUpgrade,
++                            packageState.getUserStateOrDefault(userId).getInstallReason());
+         }
+     }
+ 
++    /**
++     * Returns whether a pre-existing, installed system package that is not installable on the
++     * user's type should nonetheless be uninstalled during an upgrade.
++     *
++     * <p>This only applies to strict allowlist user types (see {@link #isStrictAllowlistUserType}),
++     * so that clone profiles created while the implicit allowlist applied to them lose the system
++     * packages they never needed. Packages the user explicitly installed there (e.g. through
++     * Settings &gt; Cloned apps, which uses {@link PackageManager#INSTALL_REASON_USER}) are kept.
++     */
++    @VisibleForTesting
++    static boolean shouldUninstallFromStrictUserTypeOnUpgrade(boolean strictUserType,
++            boolean isUpgrade, int installReason) {
++        return strictUserType && isUpgrade
++                && installReason != PackageManager.INSTALL_REASON_USER;
++    }
++
+     /**
+      * Checks whether the system packages and the mAllowlistedPackagesForUserTypes allowlist are
+      * in 1-to-1 correspondence.
+@@ -520,8 +555,9 @@ class UserSystemPackageInstaller {
+         if (!isEnforceMode(mode)) {
+             return null;
+         }
+-        final boolean implicitlyAllowlist = isImplicitAllowlistMode(mode)
+-                || (isImplicitAllowlistSystemMode(mode) && mUm.isUserTypeSubtypeOfSystem(userType));
++        final boolean implicitlyAllowlist = isImplicitAllowlistForUserType(mode, userType,
++                mUm.isUserTypeSubtypeOfSystem(userType));
++        final boolean strictUserType = isStrictAllowlistUserType(userType);
+         final Set<String> allowlistedPackages = getAllowlistedPackagesForUserType(userType);
+ 
+         final Set<String> installPackages = new ArraySet<>();
+@@ -531,8 +567,8 @@ class UserSystemPackageInstaller {
+             if (pkg == null || !packageState.isSystem()) {
+                 return;
+             }
+-            if (shouldInstallPackage(pkg, mAllowlistedPackagesForUserTypes,
+-                    allowlistedPackages, implicitlyAllowlist)) {
++            if (shouldInstallPackageForUserType(pkg, mAllowlistedPackagesForUserTypes,
++                    allowlistedPackages, implicitlyAllowlist, strictUserType)) {
+                 // Although the allowlist uses manifest names, this function returns packageNames.
+                 installPackages.add(pkg.getPackageName());
+             }
+@@ -565,6 +601,69 @@ class UserSystemPackageInstaller {
+                 || sysPkg.isApex();
+     }
+ 
++    /**
++     * Like {@link #shouldInstallPackage}, but additionally handles strict allowlist user types
++     * (see {@link #isStrictAllowlistUserType}).
++     *
++     * <p>On strict allowlist user types the implicit allowlist is not used, so a runtime resource
++     * overlay that is not mentioned anywhere in the allowlist follows its target instead: it is
++     * installed if and only if its target package is allowlisted for the user type. This keeps
++     * e.g. device/product overlays of {@code android} working in clone profiles without
++     * re-introducing the apps they would otherwise implicitly bring along. (Static overlays
++     * already follow their target in {@link #shouldInstallPackage}.)
++     *
++     * @param strictUserType whether the user type is a strict allowlist user type.
++     */
++    @VisibleForTesting
++    static boolean shouldInstallPackageForUserType(AndroidPackage sysPkg,
++            @NonNull ArrayMap<String, Long> userTypeAllowlist,
++            @NonNull Set<String> userAllowlist, boolean implicitlyAllowlist,
++            boolean strictUserType) {
++        if (shouldInstallPackage(sysPkg, userTypeAllowlist, userAllowlist, implicitlyAllowlist)) {
++            return true;
++        }
++        if (!strictUserType || shouldUseOverlayTargetName(sysPkg)) {
++            return false;
++        }
++        final String overlayTarget = sysPkg.getOverlayTarget();
++        return !TextUtils.isEmpty(overlayTarget)
++                && !userTypeAllowlist.containsKey(sysPkg.getManifestPackageName())
++                && userAllowlist.contains(overlayTarget);
++    }
++
++    /**
++     * Returns whether system packages that are not mentioned at all in the allowlist are
++     * implicitly allowlisted for users of the given type under the given allowlist mode.
++     *
++     * <p>Strict allowlist user types (see {@link #isStrictAllowlistUserType}) never use the
++     * implicit allowlist of {@link #USER_TYPE_PACKAGE_ALLOWLIST_MODE_IMPLICIT_ALLOWLIST}. All other
++     * user types keep the behaviour defined by the mode.
++     *
++     * @param isSubtypeOfSystem whether {@code userType} is a subtype of the SYSTEM base type.
++     */
++    @VisibleForTesting
++    static boolean isImplicitAllowlistForUserType(@PackageAllowlistMode int mode,
++            String userType, boolean isSubtypeOfSystem) {
++        if (isImplicitAllowlistSystemMode(mode) && isSubtypeOfSystem) {
++            return true;
++        }
++        return isImplicitAllowlistMode(mode) && !isStrictAllowlistUserType(userType);
++    }
++
++    /**
++     * Returns whether users of the given type only get the system packages that are explicitly
++     * allowlisted for them, regardless of the implicit allowlist mode.
++     *
++     * <p>This is the case for the clone profile: it hosts additional instances of apps the user
++     * chose to clone, and must not receive every system package that happens not to be mentioned
++     * in the allowlist (those would show up as clones in the launcher, run in the background and
++     * appear in intent resolution next to the parent's apps).
++     */
++    @VisibleForTesting
++    static boolean isStrictAllowlistUserType(@Nullable String userType) {
++        return UserManager.USER_TYPE_PROFILE_CLONE.equals(userType);
++    }
++
+     /**
+      * Gets the package manifest names that are allowlisted for users of the given user type,
+      * as determined by SystemConfig.
+@@ -743,6 +842,10 @@ class UserSystemPackageInstaller {
+         pw.print(isImplicitAllowlistMode(mode) ? " (implicit)" : "");
+         pw.print(isIgnoreOtaMode(mode) ? " (ignore OTAs)" : "");
+         pw.println();
++        if (isEnforceMode(mode) && isImplicitAllowlistMode(mode)) {
++            pw.println("Implicit allowlist not applied to: "
++                    + UserManager.USER_TYPE_PROFILE_CLONE);
++        }
+         pw.decreaseIndent();
+ 
+         pw.increaseIndent();

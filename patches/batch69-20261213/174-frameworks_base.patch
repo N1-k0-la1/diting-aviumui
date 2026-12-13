@@ -1,0 +1,351 @@
+diff --git a/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/EdgeBackGestureHandler.java b/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/EdgeBackGestureHandler.java
+index 12cb7aeb9b817ee89cdd9d2e0a48646d9a62accb..236e28b6b796afd8eabccc636392a3960e9c31e9 100644
+--- a/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/EdgeBackGestureHandler.java
++++ b/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/EdgeBackGestureHandler.java
+@@ -291,6 +291,7 @@ public class EdgeBackGestureHandler {
+     private boolean mIsTrackpadThreeFingerSwipe;
+     private boolean mIsButtonForcedVisible;
+ 
++    private final MiniWindowGestureHandler mMiniWindowGestures;
+     private InputMonitorCompat mInputMonitor;
+     private InputChannelCompat.InputEventReceiver mInputEventReceiver;
+     private final Map<Integer, DisplayBackGestureHandler> mDisplayBackGestureHandlers =
+@@ -499,6 +500,16 @@ public class EdgeBackGestureHandler {
+         mContext = context;
+         mMainDisplayId = context.getDisplayId();
+         mUiThreadContext = uiThreadContext;
++        mMiniWindowGestures = new MiniWindowGestureHandler(context,
++                new Handler(uiThreadContext.getLooper()), userTracker::getUserId, event -> {
++                    if (!mIsEnabled || event.getDisplayId() != mMainDisplayId) return false;
++                    if (DesktopExperienceFlags.ENABLE_MULTIDISPLAY_TRACKPAD_BACK_GESTURE.isTrue()) {
++                        if (!mDisplayBackGestureHandlers.containsKey(event.getDisplayId())) return false;
++                    } else if (mInputMonitor == null) return false;
++                    if (mAllowGesture) cancelGesture(event);
++                    pilferPointers(event.getDisplayId());
++                    return true;
++                });
+         mBackgroundExecutor = backgroundExecutor;
+         mBgHandler = bgHandler;
+         mUserTracker = userTracker;
+@@ -713,6 +724,7 @@ public class EdgeBackGestureHandler {
+     }
+ 
+     private void disposeInputChannel() {
++        mMiniWindowGestures.reset();
+         if (mInputEventReceiver != null) {
+             mInputEventReceiver.dispose();
+             mInputEventReceiver = null;
+@@ -807,6 +819,7 @@ public class EdgeBackGestureHandler {
+                 return;
+             }
+             mIsEnabled = isEnabled;
++            mMiniWindowGestures.reset();
+ 
+             if (DesktopExperienceFlags.ENABLE_MULTIDISPLAY_TRACKPAD_BACK_GESTURE.isTrue()) {
+                 for (DisplayBackGestureHandler displayBackGestureHandler :
+@@ -1209,6 +1222,7 @@ public class EdgeBackGestureHandler {
+ 
+     private void onMotionEvent(MotionEvent ev) {
+         int action = ev.getActionMasked();
++        if (action != MotionEvent.ACTION_DOWN && mMiniWindowGestures.motion(ev)) return;
+         DisplayBackGestureHandler displayBackGestureHandler = mDisplayBackGestureHandlers.get(
+                 ev.getDisplayId());
+         if (DesktopExperienceFlags.ENABLE_MULTIDISPLAY_TRACKPAD_BACK_GESTURE.isTrue()
+@@ -1267,6 +1281,9 @@ public class EdgeBackGestureHandler {
+                     mAllowGesture = mAllowGesture && !isButtonPressFromMouse(ev);
+                 }
+             }
++            mMiniWindowGestures.down(ev, mAllowGesture && !mIsTrackpadThreeFingerSwipe,
++                    isBackAllowedCommon && !mUsingThreeButtonNav && !mIsTrackpadThreeFingerSwipe,
++                    mDisplaySize.x, mDisplaySize.y, mBottomGestureHeight);
+             if (mAllowGesture) {
+                 if (DesktopExperienceFlags.ENABLE_MULTIDISPLAY_TRACKPAD_BACK_GESTURE.isTrue()) {
+                     displayBackGestureHandler.setIsLeftPanel(mIsOnLeftEdge);
+@@ -1456,6 +1473,7 @@ public class EdgeBackGestureHandler {
+     }
+ 
+     private void updateDisplaySize() {
++        mMiniWindowGestures.reset();
+         Rect bounds = mLastReportedConfig.windowConfiguration.getMaxBounds();
+         mDisplaySize.set(bounds.width(), bounds.height());
+         if (DEBUG_MISSING_GESTURE) {
+diff --git a/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/MiniWindowGestureHandler.java b/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/MiniWindowGestureHandler.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..5c07373a2507efa3ae582a76f8492b100b24aabc
+--- /dev/null
++++ b/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/MiniWindowGestureHandler.java
+@@ -0,0 +1,128 @@
++/*
++ * Copyright (C) 2026 The AviumUI contributors
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.systemui.navigationbar.gestural;
++
++import android.app.BroadcastOptions;
++import android.app.KeyguardManager;
++import android.content.ComponentName;
++import android.content.Context;
++import android.content.Intent;
++import android.os.Handler;
++import android.os.PowerManager;
++import android.os.SystemClock;
++import android.os.SystemProperties;
++import android.os.UserHandle;
++import android.provider.Settings;
++import android.view.Display;
++import android.view.MotionEvent;
++import java.util.function.IntSupplier;
++
++/** Runs on the edge-back input thread. Never freezes InputDispatcher or delays quick Back. */
++final class MiniWindowGestureHandler {
++    private static final String EDGE_SETTING = "avium_mini_edge_hold";
++    interface Capture { boolean capture(MotionEvent event); }
++    private final Context mContext;
++    private final Handler mHandler;
++    private final Capture mCapture;
++    private final IntSupplier mUser;
++    private final SwipeToHoldTracker mTracker = new SwipeToHoldTracker();
++    private MotionEvent mLast;
++    private boolean mOwned, mFromLeft, mSide;
++    private int mStartedUser;
++    private final Runnable mDwell = this::tryCapture;
++
++    MiniWindowGestureHandler(Context context, Handler handler, IntSupplier user, Capture capture) {
++        mContext = context; mHandler = handler; mUser = user; mCapture = capture;
++    }
++
++    private boolean unlocked() {
++        return mContext.getSystemService(PowerManager.class).isInteractive()
++                && !mContext.getSystemService(KeyguardManager.class).isKeyguardLocked();
++    }
++    private boolean enabled(boolean side) {
++        return side ? Settings.Secure.getIntForUser(mContext.getContentResolver(),
++                EDGE_SETTING, 0, mUser.getAsInt()) == 1
++                : SystemProperties.getBoolean("persist.avium.popup_gesture", false);
++    }
++    private float dimension(String key, float fallback) {
++        try {
++            float value = Float.parseFloat(SystemProperties.get(key, ""));
++            return Float.isFinite(value) ? Math.max(20, Math.min(100, value)) : fallback;
++        } catch (NumberFormatException e) { return fallback; }
++    }
++
++    void down(MotionEvent event, boolean sideAllowed, boolean bottomAllowed,
++            int width, int height, float systemGestureHeight) {
++        reset();
++        if (event.getDisplayId() != Display.DEFAULT_DISPLAY || event.getPointerCount() != 1
++                || event.getToolType(0) != MotionEvent.TOOL_TYPE_FINGER) return;
++        float density = mContext.getResources().getDisplayMetrics().density;
++        float x = event.getX(), y = event.getY();
++        float corner = dimension("persist.avium.gesture_area_width_dp", 30) * density;
++        float bottom = dimension("persist.avium.gesture_area_height_dp", 20) * density;
++        // Launcher/Assistant can pilfer the original bottom-nav stream before a dwell.
++        // Keep both entries outside that competing region, including custom nav heights.
++        float navTop = height - Math.max(48 * density, systemGestureHeight + 8 * density);
++        if (y >= navTop) return;
++        boolean inCorner = y >= navTop - bottom && (x < corner || x > width - corner);
++        mSide = !(inCorner && enabled(false));
++        // Ordinary taps and disabled gestures must not make keyguard/power Binder calls.
++        if (!(mSide ? sideAllowed : bottomAllowed) || !enabled(mSide) || !unlocked()) return;
++        mFromLeft = x < width / 2f;
++        mStartedUser = mUser.getAsInt();
++        mLast = MotionEvent.obtain(event);
++        mTracker.start(mFromLeft, x, y, density, event.getEventTime());
++    }
++
++    /** Returns true only for a stream already captured after its inward dwell. */
++    boolean motion(MotionEvent event) {
++        boolean owned = mOwned;
++        if (event.getActionMasked() == MotionEvent.ACTION_UP
++                || event.getActionMasked() == MotionEvent.ACTION_CANCEL
++                || event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN
++                || (mLast != null && (event.getDeviceId() != mLast.getDeviceId()
++                        || event.getDisplayId() != mLast.getDisplayId()))) {
++            reset();
++            return owned;
++        }
++        if (mLast == null || mOwned) return owned;
++        if (!unlocked() || mStartedUser != mUser.getAsInt() || !enabled(mSide)) {
++            reset(); return false;
++        }
++        if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
++            mLast.recycle(); mLast = MotionEvent.obtain(event);
++            mTracker.move(event.getX(), event.getY(), event.getEventTime());
++            mHandler.removeCallbacks(mDwell);
++            if (mTracker.waiting()) mHandler.postDelayed(mDwell, mTracker.delay(SystemClock.uptimeMillis()));
++        }
++        return false;
++    }
++
++    private void tryCapture() {
++        if (mLast == null || !unlocked() || mStartedUser != mUser.getAsInt()
++                || !enabled(mSide) || !mTracker.ready(SystemClock.uptimeMillis())) return;
++        if (!mCapture.capture(mLast)) { reset(); return; }
++        mOwned = true;
++        mTracker.reset();
++        // Use the foreground user's existing application shortcuts/profile-aware launcher.
++        Intent intent = new Intent("org.avium.systemuiex.GESTURE_ACTION")
++                .setComponent(new ComponentName("org.avium.systemuiex",
++                        "org.avium.systemuiex.receiver.GestureReceiver"))
++                .putExtra("isLeft", mFromLeft).putExtra("edgeSidebar", mSide);
++        // This explicit broadcast follows a captured physical gesture. Grant its receiver
++        // the temporary start privilege needed on a cold boot, before its FGS/overlay exists.
++        // SystemUI already holds START_ACTIVITIES_FROM_BACKGROUND; no app-wide exemption.
++        BroadcastOptions options = BroadcastOptions.makeBasic();
++        options.setBackgroundActivityStartsAllowed(true);
++        mContext.sendBroadcastAsUser(intent, UserHandle.of(mStartedUser), null,
++                options.toBundle());
++    }
++
++    void reset() {
++        mHandler.removeCallbacks(mDwell);
++        mTracker.reset(); mOwned = false;
++        if (mLast != null) { mLast.recycle(); mLast = null; }
++    }
++}
+diff --git a/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/SwipeToHoldTracker.java b/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/SwipeToHoldTracker.java
+new file mode 100644
+index 0000000000000000000000000000000000000000..57bf5103560dfb8025176e68b65dff199c71004f
+--- /dev/null
++++ b/packages/SystemUI/src/com/android/systemui/navigationbar/gestural/SwipeToHoldTracker.java
+@@ -0,0 +1,56 @@
++/*
++ * Copyright (C) 2026 The AviumUI contributors
++ * SPDX-License-Identifier: Apache-2.0
++ */
++package com.android.systemui.navigationbar.gestural;
++
++/** Geometry and dwell only. The input monitor owns cancellation and pointer capture. */
++final class SwipeToHoldTracker {
++    static final long HOLD_MS = 280;
++    private boolean mActive;
++    private boolean mInward;
++    private float mStartX, mStartY, mAnchorX, mAnchorY, mDensity;
++    private boolean mFromLeft;
++    private long mDownTime, mStableSince;
++
++    void start(boolean fromLeft, float x, float y, float density, long time) {
++        reset();
++        if (!Float.isFinite(x) || !Float.isFinite(y)
++                || !Float.isFinite(density) || density <= 0) return;
++        mActive = true;
++        mFromLeft = fromLeft;
++        mStartX = mAnchorX = x;
++        mStartY = mAnchorY = y;
++        mDensity = density;
++        mDownTime = mStableSince = time;
++    }
++
++    void move(float x, float y, long time) {
++        if (!mActive) return;
++        final float inward = (x - mStartX) * (mFromLeft ? 1 : -1);
++        final float vertical = Math.abs(y - mStartY);
++        if (!Float.isFinite(x) || !Float.isFinite(y) || time < mDownTime
++                || time - mDownTime > 1600 || inward < -8 * mDensity
++                || vertical > Math.max(16 * mDensity, Math.abs(inward) * .5f)) {
++            reset();
++            return;
++        }
++        if (inward < 32 * mDensity) {
++            mInward = false;
++            mStableSince = time;
++        } else if (!mInward || Math.hypot(x - mAnchorX, y - mAnchorY) > 12 * mDensity) {
++            mInward = true;
++            mAnchorX = x;
++            mAnchorY = y;
++            mStableSince = time;
++        }
++    }
++
++    boolean ready(long time) {
++        return mActive && mInward && time >= mStableSince + HOLD_MS
++                && time - mDownTime <= 1600;
++    }
++    boolean waiting() { return mActive && mInward; }
++    long delay(long time) { return Math.max(1, mStableSince + HOLD_MS - time); }
++    void reset() { mActive = false; mInward = false; }
++}
+diff --git a/services/core/java/com/android/server/policy/PhoneWindowManager.java b/services/core/java/com/android/server/policy/PhoneWindowManager.java
+index e9005f97763a9120f5ab66da604f7858b5350aec..b93942ce5dd16769368f25c37460546874292b5b 100644
+--- a/services/core/java/com/android/server/policy/PhoneWindowManager.java
++++ b/services/core/java/com/android/server/policy/PhoneWindowManager.java
+@@ -6768,77 +6768,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+ 
+     @Override
+     public int interceptMotionBeforeQueueing(MotionEvent event) {
+-        boolean isPopupViewEnable = SystemProperties.getBoolean("persist.avium.popup_gesture", false);
+-        if(!isPopupViewEnable){
+-            return SYSTEM_GESTURE_NONE;
+-        }
+-        final int action = event.getActionMasked();
+-        final float x = event.getRawX();
+-        final float y = event.getRawY();
+-
+-        switch (action) {
+-            case MotionEvent.ACTION_DOWN:
+-                mGestureTriggered = false;
+-                boolean inGestureArea = y > (mDisplayHeight - mGestureAreaHeightPx) &&
+-                                        (x < mGestureAreaWidthPx || x > (mDisplayWidth - mGestureAreaWidthPx));
+-                if (inGestureArea) {
+-                    mIsTrackingSideGesture = true;
+-                    mGestureStartPoint.set(x, y);
+-                    if(AVIUM_DEBUG){
+-                        Slog.d("AviumGesture", "interceptMotionBeforeQueueing ACTION_DOWN inGestureArea: " + inGestureArea);
+-                    }
+-                    return SYSTEM_GESTURE_DOWN;
+-                }
+-                break;
+-
+-            case MotionEvent.ACTION_MOVE:
+-                if (mIsTrackingSideGesture || mGestureTriggered) {
+-                    final float dx = x - mGestureStartPoint.x;
+-                    final float dy = y - mGestureStartPoint.y;
+-                    final float distance = (float) Math.hypot(dx, dy);
+-                    if (!mGestureTriggered && distance > mMinGestureDistancePx) {
+-                        final float absDx = Math.abs(dx);
+-                        final float absDy = Math.abs(dy);
+-                        final float angle = (float) Math.atan2(absDy, absDx);
+-
+-                        if (dy < 0 && angle < TRIGGER_MAX_ANGLE_RAD) {
+-                            boolean isLeftSwipe = mGestureStartPoint.x < mGestureAreaWidthPx && dx > 0;
+-                            boolean isRightSwipe = mGestureStartPoint.x > (mDisplayWidth - mGestureAreaWidthPx) && dx < 0;
+-
+-                            if (isLeftSwipe || isRightSwipe) {
+-                                onSideGestureDetected(isRightSwipe, mGestureStartPoint.x, mGestureStartPoint.y); 
+-                                mGestureTriggered = true;
+-                                mIsTrackingSideGesture = false; 
+-                            }
+-                        }
+-                        if (!mGestureTriggered) {
+-                            mIsTrackingSideGesture = false;
+-                            return SYSTEM_GESTURE_RESET;
+-                        }
+-                    }
+-                    if (mGestureTriggered) {
+-                        sendTouchCoordinatesToApp(x, y, false);
+-                        return SYSTEM_GESTURE_MOVE;
+-                    }
+-                    
+-                    return mGestureTriggered ? SYSTEM_GESTURE_MOVE : SYSTEM_GESTURE_RESET; 
+-                }
+-                break;
+-
+-            case MotionEvent.ACTION_UP:
+-            case MotionEvent.ACTION_CANCEL:
+-                if (mGestureTriggered) {
+-                    sendTouchCoordinatesToApp(x, y, true);
+-                    mGestureTriggered = false;
+-                    return SYSTEM_GESTURE_RESET;
+-                }
+-                if (mIsTrackingSideGesture) {
+-                    mIsTrackingSideGesture = false;
+-                    return SYSTEM_GESTURE_RESET;
+-                }
+-                break;
+-        }
+-
++        // Mini-window wake gestures are observed by SystemUI's input monitor. Candidate
++        // touches must not freeze the global dispatcher (nor drop/hold app and nav events).
+         return SYSTEM_GESTURE_NONE;
+     }
+ 

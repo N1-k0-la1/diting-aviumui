@@ -1,34 +1,53 @@
-# AviumUI 16.2.2 · diting / ditingp · batch59
+# AviumUI 16.2.2 · Android 16
 
-基于 Android 16 的非官方定制 ROM，面向 **Xiaomi 12T Pro** 与 **Redmi K50 至尊版（K50 Ultra）**。
-维护者：[N1-k0-la1](https://github.com/N1-k0-la1)。本项目独立于 AviumUI、OrangeFox 官方发行。
+**简体中文** | [English](README.en.md)
 
-## 当前版本与成品
+面向 **Redmi K50 Ultra（至尊版，diting）** 和 **Xiaomi 12T Pro（ditingp）** 的非官方 ROM。由 [N1-k0-la1](https://github.com/N1-k0-la1) 维护，独立于 AviumUI 和 OrangeFox 官方发行。
 
-当前版本为 **batch59 · 2026-11-08**，公开 **174 份有序补丁**。相对 batch38 的更新见 [本批发布说明](docs/releases/batch59-20261108/README.md)，小窗玩法见 [小窗使用说明](docs/releases/batch59-20261108/MINI-WINDOW-GUIDE.md)。
-
-| 成品 | 验证 |
-| --- | --- |
-| batch59 GMS | 构建、签名、镜像、OTA/payload、组件及回读通过；维护者 12T Pro 实机验收通过 |
-| batch59 Vanilla | 同源独立构建、签名及相同主机审核通过 |
-| OrangeFox 20261016-review2 | 沿用原镜像，本批未更新 |
-
-每版使用其自己的原始 boot；六张配套镜像均取自对应签名产物，其中 recovery.img 是 Avium Recovery。K50 Ultra 欢迎机主反馈。
+**batch69-20261213 · attempt1** 已通过主机审核，两个机型均待真机验收。需要 Google 服务选 **GMS**，不需要预装 Google 服务选 **Vanilla**。从旧版升级请保持原变体。
 
 ## 下载与入口
 
 - [夸克网盘](https://pan.quark.cn/s/8960a1f84e11?pwd=uZZ9)，提取码：`uZZ9`
 - [Google Drive](https://drive.google.com/drive/folders/1jzs8mzT1oSs3bZq2-VEmlaH3vK3_wmDX?usp=drive_link)
-- [当前文件名与哈希](docs/releases/batch59-20261108/ARTIFACTS.json) · [本批 SHA256](docs/releases/batch59-20261108/SHA256SUMS)
-- [ROM 安装](INSTALL.md) · [OFRP 安装](OFRP-INSTALL.md) · [发布说明](RELEASE.md) · [验证记录](VALIDATION.json)
-- [构建说明](BUILD.md) · [补丁清单](patch-series.json) · [固定上游](manifests/default.xml)
-- [鸣谢](CREDITS.md) · [许可范围](LICENSES.md) · [外部输入](external-artifacts.json) · [内核](KERNEL.md)
 
-成品由维护者通过网盘分发。仓库提供源码补丁、说明和校验记录，不托管完整 ROM。
+网盘为项目分发入口。请先确认目录中有 [本批文件清单](docs/releases/batch69-20261213/ARTIFACTS.json) 对应的完整文件，勿用旧包补齐。仓库仅提供源码、工具和校验记录。
+
+1. 备份重要数据，确认机型和解锁状态。按 [SHA256SUMS](docs/releases/batch69-20261213/SHA256SUMS) 核对所选 ZIP 和配套镜像。
+2. **同系列升级**按 [ROM 安装](INSTALL.md) 操作。首次迁移先看 [Recovery 指南](OFRP-INSTALL.md)，review3 必须配合同变体 batch69 的 `vendor_boot.img`。
+3. Windows 用户将 [安装器](Install-Recovery.ps1) 放入成品目录，先按指南做只读检查。脚本的写入选项安装 Avium Recovery。使用 OrangeFox 请走单独的 OFRP 流程。
+4. 启动后等待快照合并完成。若遇到异常，先查 [故障排查](docs/guides/TROUBLESHOOTING.md)。
 
 ## 本次更新
 
-见 [batch59 发布说明](docs/releases/batch59-20261108/README.md)。重点：轻量小窗 Next（三小窗、缩略卡片、横竖屏跟随、控制条动作）、7/15/30 档音量，以及指纹高亮、隐藏手势条误触等修复。
+- **小窗跟手势走。** 开启「侧边内划悬停」后，从哪侧划入，应用栏就在哪侧打开。应用栏跟随系统深色模式，快速内划仍可返回。
+- **应用分身（CLONE）。** 减少分身中自动安装的后台应用，升级只清理名单内的项目。保留主用户应用，修复更新后部分后台应用重新出现的问题。
+- **Dolby Vision。** 修正开机时读取用户选用配置所需的权限。实际播放仍取决于内容和应用。
+- **内核兼容性。** 为 KASUMI 保留 Full LTO 下的函数入口（`noinline`）。
+- **Issue #1 · Windows 安装器。** `Install-Recovery.ps1` 按 UTF-8 读取清单，支持双版本结构，并检查文件路径、大小及 SHA-256。
+- **Issue #2 · K50 Ultra 触控。** OrangeFox review3 清理过时和重复的 Goodix 模块请求。配套内核与 `vendor_boot.img` 在恢复环境中跳过自动固件刷写。触控修复仍待真机确认。
+
+[本批说明](docs/releases/batch69-20261213/README.md) · [小窗手势指南](docs/releases/batch69-20261213/MINI-WINDOW-GUIDE.md)
+
+## 设备验收
+
+| 项目 | 主机检查 | 12T Pro | K50 Ultra |
+|---|---|---|---|
+| batch69 GMS | 构建、签名、交付回读通过 | 待验 | 待验 |
+| batch69 Vanilla | 构建、签名、交付回读通过 | 待验 | 待验 |
+| OFRP review3 | 源码、加载逻辑、镜像通过 | 待验 | Goodix 触控待验 |
+| 安装器 | PowerShell 5.1 模拟测试 23/23 | 待验 | 待验 |
+
+## 仓库导航
+
+| 目的 | 入口 |
+|---|---|
+| 安装和恢复 | [ROM](INSTALL.md) · [OFRP](OFRP-INSTALL.md) · [MIRA / KASUMI](MIRA-KASUMI.md) · [排障](docs/guides/TROUBLESHOOTING.md) |
+| 源码 | [构建](BUILD.md) · [内核](KERNEL.md) · [192 份补丁](patch-series.json) · [固定上游](manifests/default.xml) · [外部输入](external-artifacts.json) |
+| 版本 | [发布索引](RELEASE.md) · [batch69](docs/releases/batch69-20261213/) · [验证](VALIDATION.json) · [历史](docs/history/) |
+| 项目 | [文档](docs/README.md) · [鸣谢](CREDITS.md) · [许可](LICENSES.md) |
+
+本公开源码快照不包含部分本地私有改动，不与二进制发布包逐字节一致。 / This public source snapshot omits some local private changes and does not byte-for-byte reproduce the distributed binaries.
 
 ## 功能与明确限制
 
@@ -41,9 +60,8 @@
 
 未定位的用户反馈作为待查线索处理，不直接认定为 ROM 缺陷，也不作为已修复项目发布。
 
-## 源码、许可与反馈
+## 许可与反馈
 
-固定清单包含 1187 个基础项目及 3 个可选 GMS 项目；174 份补丁覆盖 37 个定制项目。
 仓库不包含完整 Android checkout。Via APK 与 23 个媒体 ELF 按固定来源、哈希独立提供，不在仓库分发。
 各上游、补丁、Recovery 及专有组件保留各自许可，详见 [LICENSES.md](LICENSES.md)。
 
@@ -52,14 +70,5 @@
 
 ## 历史版本
 
-[batch38 · 20261026](docs/releases/batch38-20261026/README.md) · [batch29 · 20261019](docs/releases/batch29-20261019/README.md) · [round8 / batch27](ROUND8-VARIANTS.json) · [全部历史导航](docs/history/README.md) · [审查记录](docs/reviews/README.md)
+[batch59 · 20261108](docs/releases/batch59-20261108/README.md) · [batch38 · 20261026](docs/releases/batch38-20261026/README.md) · [batch29 · 20261019](docs/releases/batch29-20261019/README.md) · [round8 / batch27](docs/history/legacy/ROUND8-VARIANTS.json) · [全部历史导航](docs/history/README.md) · [审查记录](docs/reviews/README.md)
 历史成品文件名、签名身份和哈希保持原样。
-
-## English
-
-Unofficial AviumUI 16.2.2 / Android 16 for Xiaomi 12T Pro and Redmi K50 Ultra (diting/ditingp).
-The current version is **batch59, 2026-11-08**, with **174 ordered patches** across 37 customized projects.
-Highlights: the rewritten "Lightweight Windows Next" floating windows (up to three windows, compact cards, smooth rotation, configurable bar actions), 7/15/30 volume steps, and many fixes. See the [release notes](docs/releases/batch59-20261108/README.md).
-Both GMS and Vanilla passed full builds, signing, OTA/payload, image/component checks and readback; GMS was accepted on the maintainer's 12T Pro.
-OFRP remains 20261016-review2. Use each variant's own boot and verify exact [artifact hashes](docs/releases/batch59-20261108/ARTIFACTS.json).
-See [Build](BUILD.md), [Install](INSTALL.md), [Licensing](LICENSES.md) and the [documentation index](docs/README.md).

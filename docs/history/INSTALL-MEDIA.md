@@ -17,7 +17,7 @@
 
 示例文件位置如下；若使用其他目录，请修改命令中的路径：
 
-从本仓库取当前的 [Install-Recovery.ps1](../../Install-Recovery.ps1) 和 [CANDIDATES.json](../../CANDIDATES.json) 放到 `C:\ROM`。旧工具包内的脚本可能没有 `-ManifestPath` 参数；请使用当前脚本，镜像仍取所选版本的同批工具包，不修改旧工具包 ZIP。
+从本仓库取当前的 [Install-Recovery.ps1](../../Install-Recovery.ps1) 和 [CANDIDATES.json](legacy/CANDIDATES.json) 放到 `C:\ROM`。旧工具包内的脚本可能没有 `-ManifestPath` 参数；请使用当前脚本，镜像仍取所选版本的同批工具包，不修改旧工具包 ZIP。
 
 ```text
 C:\platform-tools\adb.exe

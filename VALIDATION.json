@@ -2,7 +2,7 @@
   "pinned_base_projects": 1187,
   "optional_gms_projects": 3,
   "pinned_projects_with_gms": 1190,
-  "ordered_patches": 174,
+  "ordered_patches": 192,
   "round6_20261016": {
     "ordered_patches": 87,
     "immutable_approval_forward_result_fix": true,
@@ -91,7 +91,7 @@
     "historical_rom_recovery_hashes_unchanged": true,
     "previous_73_patches_byte_identical": true,
     "released_rom_images_rebuilt": false,
-    "report": "ROUND3-REVIEW-20261014.md",
+    "report": "docs/reviews/202610/ROUND3-REVIEW-20261014.md",
     "installed_audio_policy_native_checks_passed": 19,
     "phone_runtime_audio_policy_modified": false,
     "headset_playback_verified": false
@@ -122,7 +122,7 @@
     "k50_ultra_enrollment_hardware_acceptance_pending": true,
     "reported_launcher_screenshot_reproduced": false,
     "released_rom_images_rebuilt": false,
-    "report": "ROUND4-REVIEW-20261015.md"
+    "report": "docs/reviews/202610/ROUND4-REVIEW-20261015.md"
   },
   "round5_20261015": {
     "helper_regressions_passed": 24,
@@ -155,10 +155,10 @@
     "full_device_cts_run": false,
     "delivered_reviewfix20261015_binaries_contain_this_round": false,
     "released_rom_images_rebuilt": false,
-    "report": "ROUND5-REVIEW-20261015.md"
+    "report": "docs/reviews/202610/ROUND5-REVIEW-20261015.md"
   },
   "ofrp_review1_20261015": {
-    "report": "OFRP-REVIEW-20261015.md",
+    "report": "docs/reviews/202610/OFRP-REVIEW-20261015.md",
     "source_bundle": "recovery/orangefox-diting-20261015-review1",
     "full_recovery_build_passed": true,
     "image_sha256": "b85b4a3fb69f70c7f3eefc49de717c987ea60dc630f049a947ff4b0771536293",
@@ -191,7 +191,7 @@
     ]
   },
   "ofrp_review2_20261016": {
-    "report": "OFRP-REVIEW-20261016.md",
+    "report": "docs/reviews/202610/OFRP-REVIEW-20261016.md",
     "source_bundle": "recovery/orangefox-diting-20261016-review2",
     "full_recovery_build_passed": true,
     "image_sha256": "275ca57628e65f8877b6b286feeb1991df2e95c7b02212835ab728e5e59453ba",
@@ -263,7 +263,7 @@
     "control_scope": "Temporary install-existing of music APK in clone; restored uninstalled state with keep-data. Not a phone test of the new framework.",
     "new_framework_phone_tested": true,
     "new_full_rom_built": true,
-    "report": "ROUND8-REVIEW-20261016.md",
+    "report": "docs/reviews/202610/ROUND8-REVIEW-20261016.md",
     "private_device_evidence_exported": false,
     "services_component_build_passed": true,
     "actual_installed_component_dex_verified": true,
@@ -283,15 +283,15 @@
     "all_qq_space_and_music_combinations_claimed": false,
     "vanilla_phone_tested": false,
     "gms_host_image_and_windows_readback_passed": true,
-    "gms_release_record": "GMS-ROUND8-RELEASE.json",
+    "gms_release_record": "docs/history/legacy/GMS-ROUND8-RELEASE.json",
     "maintainer_phone_feedback_recorded": true,
     "both_full_rom_builds_and_private_signing_passed": true,
     "both_native_windows_readbacks_passed": true,
     "matching_original_boots_verified": true,
-    "public_candidate_record": "ROUND8-VARIANTS.json"
+    "public_candidate_record": "docs/history/legacy/ROUND8-VARIANTS.json"
   },
   "folder_drag_20261017": {
-    "report": "FOLDER-DRAG-FIX-20261017.md",
+    "report": "docs/reviews/202610/FOLDER-DRAG-FIX-20261017.md",
     "ordered_patches": 90,
     "pre_fix_host_regression_failed": "closed folder retained blur",
     "production_folder_methods_executed": [
@@ -419,5 +419,34 @@
     "ofrp_rebuilt": false,
     "artifact_record": "docs/releases/batch59-20261108/ARTIFACTS.json",
     "lhdc_reporter_confirmed": "V3, V5 (48kHz / low latency), 192kHz"
+  },
+  "batch69_20261213": {
+    "public_patch_count": 192,
+    "public_projects": 38,
+    "new_public_patches": 18,
+    "both_variants_built_signed_and_host_qualified": true,
+    "phone_push_verified": true,
+    "gms_zip_sha256": "9953c52191469784237e8d8009581026d19abf407fe8be53df4640af1e9bdc11",
+    "vanilla_zip_sha256": "42c9addfffeb8ff73799d55c54fe343d639407cc9a18a3d50adf1954fb893dd6",
+    "kernel_release": "5.10.269-android12-9-gb90c3efa1ab7",
+    "gms_phone_acceptance_confirmed": false,
+    "vanilla_phone_acceptance_confirmed": false,
+    "k50_ultra_phone_acceptance_confirmed": false,
+    "ofrp_review3": {
+      "source_bundle": "recovery/orangefox-diting-20261213-review3",
+      "image_sha256": "d14400c6aea1592a2b96833e1d85fcc9ebf5a45cd6f630b5e2ebbe23e2cbf59f",
+      "requires_matching_batch69_vendor_boot": true,
+      "host_checks_passed": true,
+      "goodix_touch_phone_acceptance_confirmed": false
+    },
+    "installer": {
+      "file": "Install-Recovery.ps1",
+      "sha256": "71d94d0fb1a0541195089dcdce8afe3ff2e2e6c25d21e0466059f786f407c9df",
+      "powershell51_regressions_passed": 23
+    },
+    "helper_regressions_passed": 24,
+    "ofrp_source_helper_regressions_passed": 13,
+    "source_snapshot_byte_identical_to_binaries": false,
+    "artifact_record": "docs/releases/batch69-20261213/ARTIFACTS.json"
   }
 }

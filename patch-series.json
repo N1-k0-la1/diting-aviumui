@@ -1221,6 +1221,132 @@
       "original_commit": "8276eb81269c646c449ce6b2b14eebc2025d37fc",
       "patch": "patches/batch59-20261107/packages_apps_Launcher3.patch",
       "sha256": "ba8f76535aaae807b219fda26c8b349cb0fad99011698b5c3be754ef89a8d646"
+    },
+    {
+      "project": "frameworks/base",
+      "base": "2e98873783231d9b8bc8bf6ae4cc143795acdcb4",
+      "original_commit": "13878d7dc2778969ade3ea01be9dbf3e2ade35f1",
+      "patch": "patches/batch69-20261213/174-frameworks_base.patch",
+      "sha256": "ff0d40b8d6cc2acf334416430d8ffd682cee9b34fdac3aa0de16d742efbfff0f"
+    },
+    {
+      "project": "packages/apps/AviumSystemUIEX",
+      "base": "7819129de97a9e8b2b0a496b50e1bee0dfa7f085",
+      "original_commit": "b70daaca03b0a0a9ddb8ee192cd0113c77be4e9f",
+      "patch": "patches/batch69-20261213/175-packages_apps_AviumSystemUIEX.patch",
+      "sha256": "fc102c66d22011f55ebed347594449ed0effb4e4588c936c28e312426b326737"
+    },
+    {
+      "project": "vendor/xiaomi/sm8450-common",
+      "base": "60011aa7a607cc5dd4e631e0ab83f2a16a184413",
+      "original_commit": "0ecf679d66290f86763a42891840196ceff38efc",
+      "patch": "patches/batch69-20261213/176-vendor_xiaomi_sm8450-common.patch",
+      "sha256": "6c735521457559c0d52e45efe5fb4a8babcac7ad029019db9ab078ea08fbf155"
+    },
+    {
+      "project": "frameworks/base",
+      "base": "13878d7dc2778969ade3ea01be9dbf3e2ade35f1",
+      "original_commit": "25c98b3d43ea21005dadc3c8e692b1922042f8be",
+      "patch": "patches/batch69-20261213/177-frameworks_base.patch",
+      "sha256": "d16e3dd5be37ad6bfc1c9dff2432da9d0095b710461a4cf38109d0569c1998ba"
+    },
+    {
+      "project": "packages/apps/AviumSystemUIEX",
+      "base": "b70daaca03b0a0a9ddb8ee192cd0113c77be4e9f",
+      "original_commit": "8599291cca963451e2fd284a61e60b71300a7300",
+      "patch": "patches/batch69-20261213/178-packages_apps_AviumSystemUIEX.patch",
+      "sha256": "fc618e09c449f06cb155c01cea512861b9a807c076fe915c0de0c32496ab9815"
+    },
+    {
+      "project": "device/lineage/sepolicy",
+      "base": "d253f3fd2265c5cd2997c9d043cd90f4196262d2",
+      "original_commit": "18ac0af73685fa6f9c1669373d42c54deb29b4b4",
+      "patch": "patches/batch69-20261213/179-device_lineage_sepolicy.patch",
+      "sha256": "b76c81ff899a8c713e4c0f7e0b4a03ad3b44ca57b8d7a08b4540bccdb4eb813b"
+    },
+    {
+      "project": "kernel/xiaomi/sm8450",
+      "base": "3c128f1d1243119c2d7a481e3ba7699d8592f4d1",
+      "original_commit": "9c2f1d32d627e6f0642709ee480aa5a733bf7444",
+      "patch": "patches/batch69-20261213/180-kernel_xiaomi_sm8450.patch",
+      "sha256": "1ee781fb73e186de2c6748fe44e97ad38fbef56128afc0b19cfdcde2f8190354"
+    },
+    {
+      "project": "frameworks/base",
+      "base": "25c98b3d43ea21005dadc3c8e692b1922042f8be",
+      "original_commit": "eafe2af0a0a4e74cebf64cb9578bf284a69be745",
+      "patch": "patches/batch69-20261213/181-frameworks_base.patch",
+      "sha256": "104d861fe4423a536508061b23cb75fbeaae8295d7e732cba93561845035980c"
+    },
+    {
+      "project": "vendor/avium",
+      "base": "7dd1599a3a08d9b0604b3db2522cfd979563432b",
+      "original_commit": "68738170651d166f58eeceaf5c5af6da29301263",
+      "patch": "patches/batch69-20261213/182-vendor_avium.patch",
+      "sha256": "52e348cc0053ed7a1759a55bb9520f99c3c7aac20351eda8aaff908511d81080"
+    },
+    {
+      "project": "frameworks/base",
+      "base": "eafe2af0a0a4e74cebf64cb9578bf284a69be745",
+      "original_commit": "ce00ecef82e95a6979d44c2f65af1654d1ed23bf",
+      "patch": "patches/batch69-20261213/183-frameworks_base.patch",
+      "sha256": "eb45863a668be67db8d276df25b304d220a4581282aac8d881e356e5c2c1d57d"
+    },
+    {
+      "project": "vendor/avium",
+      "base": "68738170651d166f58eeceaf5c5af6da29301263",
+      "original_commit": "d1d9a2beee829e66976919c57685d55ac0fd5548",
+      "patch": "patches/batch69-20261213/184-vendor_avium.patch",
+      "sha256": "0d3c2c10032e04b6e83547037fabf31b24322f59d81adb1639e8f4cd8aaf2100"
+    },
+    {
+      "project": "vendor/avium",
+      "base": "d1d9a2beee829e66976919c57685d55ac0fd5548",
+      "original_commit": "3c1a06e825ab8fbfc0eef3b77d2d21448a935ec1",
+      "patch": "patches/batch69-20261213/185-vendor_avium.patch",
+      "sha256": "fac4e548675866367661716239c3628adb601a8ed87149da0b910f9fc814cfc2"
+    },
+    {
+      "project": "frameworks/base",
+      "base": "ce00ecef82e95a6979d44c2f65af1654d1ed23bf",
+      "original_commit": "6ca61ccedff22d0588acff28738fffe7b5280b53",
+      "patch": "patches/batch69-20261213/186-frameworks_base.patch",
+      "sha256": "d8c8818b26de90063ce8a21796a943e3aa2c797462467da0481294c205361a4c"
+    },
+    {
+      "project": "vendor/avium",
+      "base": "3c1a06e825ab8fbfc0eef3b77d2d21448a935ec1",
+      "original_commit": "4d1bb320c189641eb7654c302669e0bf450c50fb",
+      "patch": "patches/batch69-20261213/187-vendor_avium.patch",
+      "sha256": "2c92501108c83bb0855917e09d981072516eaf4699f17543d01e4b50ec17e21d"
+    },
+    {
+      "project": "kernel/xiaomi/sm8450",
+      "base": "9c2f1d32d627e6f0642709ee480aa5a733bf7444",
+      "original_commit": "b90c3efa1ab75dfad6667f09ed6bdf02cfb3366b",
+      "patch": "patches/batch69-20261213/188-kernel_xiaomi_sm8450.patch",
+      "sha256": "7a395ab2e6cde152a226082dcb7876721f51f3583925142481bd515ccac78a73"
+    },
+    {
+      "project": "device/xiaomi/diting",
+      "base": "8ae53380204a6cadd7e342bbc49489552a18450f",
+      "original_commit": "9cae6436bd6826549ac08b041fb7f2b660bdede4",
+      "patch": "patches/batch69-20261213/189-device_xiaomi_diting.patch",
+      "sha256": "b42bb5044d8c4b3f07d57ef865b243b2b5de8e1064e750b17f3d03166204585b"
+    },
+    {
+      "project": "packages/apps/AviumSystemUIEX",
+      "base": "8599291cca963451e2fd284a61e60b71300a7300",
+      "original_commit": "d2269cf68a9dcd5182bcffc586a06761164c84c9",
+      "patch": "patches/batch69-20261213/190-packages_apps_AviumSystemUIEX.patch",
+      "sha256": "ce23b9177a86390eaddd49a82706232140a76045e646bd417e97f39fd474469a"
+    },
+    {
+      "project": "vendor/avium",
+      "base": "4d1bb320c189641eb7654c302669e0bf450c50fb",
+      "original_commit": "f144f576b934cd6a8670d9fd4661685827ec8c3c",
+      "patch": "patches/batch69-20261213/191-vendor_avium.patch",
+      "sha256": "39e5a8c54e12821a884d21ea8ad5f29e4474a8ccdc6ec25e6fb821fbf51e98b7"
     }
   ],
   "upstream_bases": {
@@ -1260,7 +1386,8 @@
     "packages/modules/Wifi": "66976f96bf3c78d92ea70832eda01f9f5f4114c7",
     "system/logging": "e63321648d4f2cb7c437bd615366e8f8765ad2bc",
     "packages/modules/IntentResolver": "a2ebe6518a69b891e6994e37755a79ef47a3af1d",
-    "packages/apps/AviumSystemUIEX": "4cf7bc58856b8c4987b9914836db98afd3d13e9d"
+    "packages/apps/AviumSystemUIEX": "4cf7bc58856b8c4987b9914836db98afd3d13e9d",
+    "vendor/avium": "7dd1599a3a08d9b0604b3db2522cfd979563432b"
   },
   "original_final_revisions": {
     "build/soong": "c2d37c67e351599334df8c5e6a17c5e6a8faa3d1",
@@ -1298,7 +1425,7 @@
     "packages/apps/AviumSystemUIEX": "7819129de97a9e8b2b0a496b50e1bee0dfa7f085"
   },
   "optional_gms_projects": 3,
-  "candidate": "batch59-20261107",
+  "candidate": "batch69-20261213-attempt1",
   "source_projects_with_gms": 1190,
   "review_corrections": {
     "date": "2026-10-14",
@@ -1311,12 +1438,12 @@
     "build/soong": "c2d37c67e351599334df8c5e6a17c5e6a8faa3d1",
     "packages/modules/common": "a0e375760e6c455f359c1c582ce3df90e923873a",
     "prebuilts/openeuicc-deps": "5624506682f476fafab2e2a68ab00f4166609b41",
-    "device/xiaomi/diting": "8ae53380204a6cadd7e342bbc49489552a18450f",
+    "device/xiaomi/diting": "9cae6436bd6826549ac08b041fb7f2b660bdede4",
     "frameworks/native": "f81d10c6065f44dad5e9b18fc332d510177769a5",
-    "device/lineage/sepolicy": "d253f3fd2265c5cd2997c9d043cd90f4196262d2",
+    "device/lineage/sepolicy": "18ac0af73685fa6f9c1669373d42c54deb29b4b4",
     "system/sepolicy": "86616e951f1ff1087afb6950ad0521722a21f252",
     "lineage-sdk": "d76d454b92264e9788f8fd777386d990795edd8d",
-    "frameworks/base": "2e98873783231d9b8bc8bf6ae4cc143795acdcb4",
+    "frameworks/base": "6ca61ccedff22d0588acff28738fffe7b5280b53",
     "vendor/lineage": "ad9ba06dc1e65c0de7f82089e840c9bcae4b5508",
     "device/xiaomi/sm8450-common": "7afe7a1a29026abe74a99572b6b5f0c59efeaea9",
     "packages/overlays/Lineage": "daa2faaf79fcb19b41528cd762a0ec4a4e441f1f",
@@ -1330,12 +1457,12 @@
     "frameworks/av": "1853fc240f5550d572cf91569a83645a30f7858e",
     "packages/modules/adb": "8f870a67852cdcaac6aa1667de676986978c03d9",
     "build/make": "f3cca5c48565d68e78147c7e7e1948dc9147a59d",
-    "kernel/xiaomi/sm8450": "3c128f1d1243119c2d7a481e3ba7699d8592f4d1",
+    "kernel/xiaomi/sm8450": "b90c3efa1ab75dfad6667f09ed6bdf02cfb3366b",
     "packages/apps/Aperture": "f8c47580e8d6c9de1e7a1ef1fde7c5e519def5c8",
     "packages/modules/Bluetooth": "ab6bcc7330c95a495cccc5ff3701a10ddcb8e690",
     "hardware/interfaces": "a7a792806d1cf78a487bddbb5eae3cec152d442c",
     "bionic": "407839baae0c3f009a8c611ddc69d987b34e3016",
-    "vendor/xiaomi/sm8450-common": "60011aa7a607cc5dd4e631e0ab83f2a16a184413",
+    "vendor/xiaomi/sm8450-common": "0ecf679d66290f86763a42891840196ceff38efc",
     "hardware/qcom-caf/sm8450/display": "f136c5f260130777ebe9f1e0d36385cd572b2a5d",
     "system/core": "65a63fbc746effe234458b53061e7a0977e27882",
     "packages/apps/Launcher3": "8276eb81269c646c449ce6b2b14eebc2025d37fc",
@@ -1344,9 +1471,10 @@
     "packages/modules/Wifi": "42cd6dc5491956eef7cefa15d7cba6dd525bb83e",
     "system/logging": "6a9564eb25165c080bc5e17b871fa3e84d9bab6b",
     "packages/modules/IntentResolver": "074fe96ffaa0d197a41a775c790f3c2a8151c7b6",
-    "packages/apps/AviumSystemUIEX": "7819129de97a9e8b2b0a496b50e1bee0dfa7f085"
+    "packages/apps/AviumSystemUIEX": "d2269cf68a9dcd5182bcffc586a06761164c84c9",
+    "vendor/avium": "f144f576b934cd6a8670d9fd4661685827ec8c3c"
   },
-  "latest_source_update": "20261108 batch59: 174 public ordered patches; current documentation and GMS/Vanilla artifact records",
+  "latest_source_update": "20261213 batch69: 192 public ordered patches across 38 projects; GMS/Vanilla host-qualified, phone acceptance pending",
   "round2_corrections": {
     "date": "2026-10-14",
     "report": "ROUND2-REVIEW-20261014.md",
@@ -1436,5 +1564,19 @@
   "batch59_update": {
     "release": "docs/releases/batch59-20261108/README.md",
     "frozen_series_sha256": "d0882dbd8a528c82367ecf6f4ca99d0cb6cbda8790a9138670f07158e2dd2a91"
+  },
+  "batch69_update": {
+    "release": "docs/releases/batch69-20261213/README.md",
+    "ordered_patches": 192,
+    "changed_project_trees": {
+      "frameworks/base": "71a969ca4b3078d63c643a5388a5850443c179b8",
+      "packages/apps/AviumSystemUIEX": "97a9a8a28b35a470c9774b9218e973a4b8808806",
+      "vendor/xiaomi/sm8450-common": "f6868f1fb7d40ab92c1837e0de944797b4e77986",
+      "device/lineage/sepolicy": "9277c7a760ee73b42ee8b6f89a1f62721cee931d",
+      "kernel/xiaomi/sm8450": "3caa5d8f113e6dc078637d29e1ae4a5c6e920343",
+      "vendor/avium": "b70c1fd7641fea8c3c64cf450aba5eedf50ee82b",
+      "device/xiaomi/diting": "1e8fb8ff613edd7f6e6757f1440b249afcd90b49"
+    },
+    "revision_note": "Replayed revisions 183-187 and 191 use deterministic public parent IDs. Apply patches from upstream_bases. Local revision IDs need not exist on upstream remotes."
   }
 }

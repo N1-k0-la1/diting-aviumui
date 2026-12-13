@@ -1,0 +1,261 @@
+diff --git a/services/core/java/com/android/server/pm/InstallPackageHelper.java b/services/core/java/com/android/server/pm/InstallPackageHelper.java
+index 22d5165153db2b4f7d6424ae8abe993e4f1d8bd2..c0f56559e53c2b8f28417d41db662bad85b9552e 100644
+--- a/services/core/java/com/android/server/pm/InstallPackageHelper.java
++++ b/services/core/java/com/android/server/pm/InstallPackageHelper.java
+@@ -39,6 +39,7 @@ import static android.content.pm.PackageManager.INSTALL_STAGED;
+ import static android.content.pm.PackageManager.INSTALL_SUCCEEDED;
+ import static android.content.pm.PackageManager.PROPERTY_ANDROID_SAFETY_LABEL;
+ import static android.content.pm.PackageManager.UNINSTALL_REASON_UNKNOWN;
++import static android.content.pm.PackageManager.UNINSTALL_REASON_USER_TYPE;
+ import static android.content.pm.SigningDetails.SignatureSchemeVersion.SIGNING_BLOCK_V4;
+ import static android.content.pm.parsing.ApkLiteParseUtils.isApkFile;
+ import static android.os.Trace.TRACE_TAG_PACKAGE_MANAGER;
+@@ -1219,6 +1220,127 @@ final class InstallPackageHelper {
+         return installedOrHasData || !restrictedByPolicy;
+     }
+ 
++    private int[] getCloneProfileUsers(int[] userIds) {
++        final IntArray cloneUsers = new IntArray();
++        for (int userId : userIds) {
++            final UserInfo userInfo = getUserInfoNoChecks(userId);
++            if (userInfo != null && userInfo.isCloneProfile()) {
++                cloneUsers.add(userId);
++            }
++        }
++        return cloneUsers.toArray();
++    }
++
++    /**
++     * Returns the clone profiles where the existing system package is uninstalled because of the
++     * user-type allowlist. The user an install request targets explicitly is never included, so
++     * installing for that clone profile behaves as before.
++     */
++    @VisibleForTesting
++    static int[] collectPolicyUninstalledCloneUsers(@NonNull PackageStateInternal ps,
++            @NonNull int[] cloneProfileUsers, @UserIdInt int requestUserId) {
++        if (!ps.isSystem()) {
++            return new int[0];
++        }
++        final IntArray users = new IntArray();
++        for (int userId : cloneProfileUsers) {
++            if (userId == requestUserId) {
++                continue;
++            }
++            final PackageUserStateInternal state = ps.getUserStateOrDefault(userId);
++            if (!state.isInstalled() && state.getUninstallReason() == UNINSTALL_REASON_USER_TYPE) {
++                users.add(userId);
++            }
++        }
++        return users.toArray();
++    }
++
++    /**
++     * Keeps the users from {@code snapshot} that still exist, are still clone profiles and still
++     * have the package uninstalled for the user type. A user that installed the package in the
++     * meantime, or that was removed, is dropped so no user state is changed or created for it.
++     */
++    @VisibleForTesting
++    static int[] resolvePolicyUninstalledCloneUsers(@Nullable PackageStateInternal ps,
++            @NonNull int[] snapshot, @NonNull int[] allUsers, @NonNull int[] currentCloneUsers) {
++        if (ps == null || !ps.isSystem() || snapshot.length == 0) {
++            return new int[0];
++        }
++        final IntArray users = new IntArray(snapshot.length);
++        for (int userId : snapshot) {
++            if (!ArrayUtils.contains(allUsers, userId)
++                    || !ArrayUtils.contains(currentCloneUsers, userId)) {
++                continue;
++            }
++            final PackageUserStateInternal state = ps.getUserStateOrDefault(userId);
++            if (!state.isInstalled() && state.getUninstallReason() == UNINSTALL_REASON_USER_TYPE) {
++                users.add(userId);
++            }
++        }
++        return users.toArray();
++    }
++
++    /** Called with the package lock held, before committing the pending scan. */
++    @VisibleForTesting
++    static void recheckCloneUpdate(@NonNull InstallRequest request, @Nullable PackageSetting live,
++            @Nullable PackageSetting scanned, @NonNull int[] allUsers,
++            @NonNull int[] currentCloneUsers) {
++        final int[] snapshot = request.getPolicyUninstalledCloneUsers();
++        final int[] kept = resolvePolicyUninstalledCloneUsers(
++                live, snapshot, allUsers, currentCloneUsers);
++        request.setPolicyUninstalledCloneUsers(kept);
++        final PackageRemovedInfo removed = request.getRemovedInfo();
++        for (int userId : snapshot) {
++            if (ArrayUtils.contains(kept, userId)) {
++                continue;
++            }
++            // A stale scan or reason map can put back a deleted user's state even if the
++            // user is absent from the policy list. Discard obsolete replacement metadata.
++            if (removed != null && removed.mUninstallReasons != null) {
++                removed.mUninstallReasons.delete(userId);
++            }
++            if (!ArrayUtils.contains(allUsers, userId)) {
++                if (scanned != null && scanned != live) {
++                    scanned.removeUser(userId);
++                }
++                if (removed != null && removed.mInstallReasons != null) {
++                    removed.mInstallReasons.delete(userId);
++                }
++                continue;
++            }
++            if (live == null || !live.isSystem()
++                    || !ArrayUtils.contains(currentCloneUsers, userId)) {
++                continue;
++            }
++            final PackageUserStateInternal state = live.getUserStates().get(userId);
++            if (state != null && state.isInstalled()) {
++                // An explicit install won the race. Carry it through both the scanned copy
++                // and the USER_ALL decision, including its reason for the next OTA.
++                if (scanned != null && scanned != live) {
++                    scanned.setUserState(userId, state);
++                }
++                request.markPreviouslyInstalled(userId);
++                if (removed != null && removed.mInstallReasons != null) {
++                    removed.mInstallReasons.put(userId, state.getInstallReason());
++                }
++            }
++        }
++    }
++
++    @VisibleForTesting
++    static int[] excludeUsers(@NonNull int[] users, @NonNull int[] excluded) {
++        if (excluded.length == 0) {
++            return users;
++        }
++        final IntArray kept = new IntArray(users.length);
++        for (int userId : users) {
++            if (!ArrayUtils.contains(excluded, userId)) {
++                kept.add(userId);
++            }
++        }
++        return kept.toArray();
++    }
++
+     private void prepPerformDexoptIfNeeded(List<ReconciledPackage> reconciledPackages,
+             Runnable actionsAfterDexopt) {
+         List<CompletableFuture<Void>> completableFutures = new ArrayList<>();
+@@ -1432,10 +1554,13 @@ final class InstallPackageHelper {
+                         installRequest);
+                 installRequest.setFreezer(freezer);
+             }
++            // Resolved before mPm.mLock, which commitPackagesLocked() holds while re-checking.
++            final int[] currentCloneUsers = getCloneProfileUsers(mPm.mUserManager.getUserIds());
+             synchronized (mPm.mLock) {
+                 try {
+                     Trace.traceBegin(TRACE_TAG_PACKAGE_MANAGER, "commitPackages");
+-                    commitPackagesLocked(reconciledPackages, mPm.mUserManager.getUserIds());
++                    commitPackagesLocked(reconciledPackages, mPm.mUserManager.getUserIds(),
++                            currentCloneUsers);
+                 } finally {
+                     Trace.traceEnd(TRACE_TAG_PACKAGE_MANAGER);
+                 }
+@@ -1519,6 +1644,8 @@ final class InstallPackageHelper {
+ 
+     private void preparePackage(InstallRequest request) throws PrepareFailure {
+         final int[] allUsers =  mPm.mUserManager.getUserIds();
++        // Resolved here because the snapshot below is taken while holding mPm.mLock.
++        final int[] cloneProfileUsers = getCloneProfileUsers(allUsers);
+         final int installFlags = request.getInstallFlags();
+         final boolean onExternal = request.getVolumeUuid() != null;
+         final boolean instantApp = ((installFlags & PackageManager.INSTALL_INSTANT_APP) != 0);
+@@ -1837,6 +1964,8 @@ final class InstallPackageHelper {
+                 }
+                 request.setOriginUsers(ps.queryUsersInstalledOrHasData(
+                         allUsers));
++                request.setPolicyUninstalledCloneUsers(collectPolicyUninstalledCloneUsers(
++                        ps, cloneProfileUsers, request.getUserId()));
+             }
+ 
+             final int numGroups = ArrayUtils.size(parsedPackage.getPermissionGroups());
+@@ -2477,7 +2606,7 @@ final class InstallPackageHelper {
+ 
+     @GuardedBy("mPm.mLock")
+     private void commitPackagesLocked(List<ReconciledPackage> reconciledPackages,
+-            @NonNull int[] allUsers) {
++            @NonNull int[] allUsers, @NonNull int[] currentCloneUsers) {
+         // TODO: remove any expected failures from this method; this should only be able to fail due
+         //       to unavoidable errors (I/O, etc.)
+         for (ReconciledPackage reconciledPkg : reconciledPackages) {
+@@ -2485,6 +2614,14 @@ final class InstallPackageHelper {
+             final ParsedPackage parsedPackage = installRequest.getParsedPackage();
+             final String packageName = parsedPackage.getPackageName();
+ 
++            // Re-check the clone profiles recorded at prepare time while mPm.mLock is held and
++            // before the delete and scan commit below rewrite this package's user states;
++            // updateSettingsLI() keeps exactly these users removed.
++            if (installRequest.getPolicyUninstalledCloneUsers().length != 0) {
++                recheckCloneUpdate(installRequest, mPm.mSettings.getPackageLPr(packageName),
++                        installRequest.getScannedPackageSetting(), allUsers, currentCloneUsers);
++            }
++
+             installRequest.onCommitStarted();
+             if (installRequest.isInstallReplace()) {
+                 AndroidPackage oldPackage = mPm.mPackages.get(packageName);
+@@ -2612,7 +2749,12 @@ final class InstallPackageHelper {
+             // so we enable the package.
+             final PackageSetting ps = mPm.mSettings.getPackageLPr(pkgName);
+             if (ps != null) {
+-                final int[] installedForUsers = ps.queryUsersInstalledOrHasData(allUsers);
++                // Clone profiles where the user-type allowlist removed this system package keep
++                // that removal: retained data must not reinstall or re-enable the package there.
++                // Resolved in commitPackagesLocked() before these user states were rewritten.
++                final int[] policyUninstalledUsers = installRequest.getPolicyUninstalledCloneUsers();
++                final int[] installedForUsers = excludeUsers(
++                        ps.queryUsersInstalledOrHasData(allUsers), policyUninstalledUsers);
+                 if (ps.isSystem()) {
+                     if (DEBUG_INSTALL) {
+                         Slog.d(TAG, "Implicitly enabling system package on upgrade: " + pkgName);
+@@ -2757,6 +2899,10 @@ final class InstallPackageHelper {
+                         ps.setUninstallReason(previousReason, previousUserId);
+                     }
+                 }
++                for (int policyUserId : policyUninstalledUsers) {
++                    ps.setInstalled(false, policyUserId);
++                    ps.setUninstallReason(UNINSTALL_REASON_USER_TYPE, policyUserId);
++                }
+ 
+                 // Set install reason for users that are having the package newly installed.
+                 if (userId == UserHandle.USER_ALL) {
+diff --git a/services/core/java/com/android/server/pm/InstallRequest.java b/services/core/java/com/android/server/pm/InstallRequest.java
+index 7c349752e46d9b1ce876ace65ded0634ca3d27d8..0203fca03299b4c187614f8b70eb5f8a688d0941 100644
+--- a/services/core/java/com/android/server/pm/InstallRequest.java
++++ b/services/core/java/com/android/server/pm/InstallRequest.java
+@@ -103,6 +103,10 @@ final class InstallRequest {
+     private int[] mOrigUsers;
+     // Snapshot before reconciliation. mOrigUsers also counts retained data.
+     private int[] mPreviouslyInstalledUsers;
++    // Clone profiles where the existing system package was removed by the user-type
++    // allowlist, captured before reconciliation.
++    @NonNull
++    private int[] mPolicyUninstalledCloneUsers = EMPTY_INT_ARRAY;
+     // The set of users that now have this package installed.
+     @Nullable
+     private int[] mNewUsers;
+@@ -825,10 +829,23 @@ final class InstallRequest {
+         mPreviouslyInstalledUsers = userIds;
+     }
+ 
++    void markPreviouslyInstalled(int userId) {
++        mPreviouslyInstalledUsers = ArrayUtils.appendInt(mPreviouslyInstalledUsers, userId);
++    }
++
+     boolean wasInstalledForUser(int userId) {
+         return ArrayUtils.contains(mPreviouslyInstalledUsers, userId);
+     }
+ 
++    void setPolicyUninstalledCloneUsers(@NonNull int[] userIds) {
++        mPolicyUninstalledCloneUsers = userIds;
++    }
++
++    @NonNull
++    int[] getPolicyUninstalledCloneUsers() {
++        return mPolicyUninstalledCloneUsers;
++    }
++
+     public void setOriginUsers(int[] userIds) {
+         mOrigUsers = userIds;
+     }

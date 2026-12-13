@@ -1,7 +1,7 @@
 # OrangeFox diting / ditingp review2 source
 
 Review2 fixes verified against the actual shared init, device tree, installer, Android 16 platform APIs
-and kernel drivers. See the [item-by-item Chinese review](../../OFRP-REVIEW-20261016.md).
+and kernel drivers. See the [item-by-item Chinese review](../../docs/reviews/202610/OFRP-REVIEW-20261016.md).
 This is a newly built, host-qualified testing candidate; its own phone acceptance is pending.
 Historical tested bootctrl and host-qualified review1 bundles remain unchanged.
 

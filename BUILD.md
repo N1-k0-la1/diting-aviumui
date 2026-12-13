@@ -1,8 +1,10 @@
-# batch59 · 2026-11-08 源码与构建
+# batch69 · 2026-12-13 源码与构建
 
-当前174份有序补丁覆盖37个定制项目。固定清单为1187个基础项目及3个可选GMS项目。
+当前192份有序补丁覆盖38个定制项目。固定清单为1187个基础项目及3个可选GMS项目。
 GMS与Vanilla源于同一冻结，均通过整包构建、签名、实际镜像/OTA/payload、组件和Windows回读审核。
-[源码清单](patch-series.json) · [本批成品与输入身份](docs/releases/batch59-20261108/ARTIFACTS.json)。
+[源码清单](patch-series.json) · [本批成品与输入身份](docs/releases/batch69-20261213/ARTIFACTS.json)。
+
+本公开源码快照不包含部分本地私有改动，不与二进制发布包逐字节一致。 / This public source snapshot omits some local private changes and does not byte-for-byte reproduce the distributed binaries.
 
 ## 获取固定源码
 
@@ -50,7 +52,7 @@ python3 "$PATCH_PROJECT/tools/apply-patches.py" "$PWD" --via-apk /absolute/path/
 工具先验证补丁/外部输入哈希、各项目固定HEAD与干净状态，再按序应用；只适用于全新checkout。
 工具暂存改动但不代替提交。请使用自己的Git作者身份提交；失败须保留现场检查，不能直接重复运行或忽略标记。
 内核提交号/dirty标记取决于实际构建者，不能保证与维护者产物相同。
-本批SOURCE-PATCH-SERIES.json记录113份补丁及上游/目标版本，与构建冻结一致；根目录清单另含发布说明等元数据。
+本批 [SOURCE-PATCH-SERIES.json](docs/releases/batch69-20261213/SOURCE-PATCH-SERIES.json) 与根目录 patch-series.json 一致，记录192份补丁及上游版本。
 
 ## 编译与变体切换
 
@@ -78,8 +80,8 @@ GMS使用WITH_GMS=true，并提前同步可选依赖。envsetup按上游规则�
 遵循 [AOSP release signing](https://source.android.com/docs/core/ota/sign_builds) 与实际otatools帮助，完成实际OTA/payload、分区镜像、组件及最终复制文件回读。
 维护者密钥不分发。签名、时间和环境不同，公开者的构建不会与维护者发布包字节一致。
 
-174份补丁已在临时Git索引按序重放，覆盖37个定制项目；这不等于另做一次从零同步全编或完整硬件验收。
-维护者12T Pro GMS测试暂未发现问题；Vanilla、K50U、LHDC耳机及长期组合需独立验证，详见 [验证范围](README.md)。
+192份补丁已在临时Git索引按序重放，覆盖38个定制项目；这不等于另做一次从零同步全编或完整硬件验收。
+batch69 GMS/Vanilla及OFRP review3的真机验收待进行；K50U、LHDC耳机及长期组合需独立验证，详见 [验证范围](README.md)。
 
 ## 主机回归
 

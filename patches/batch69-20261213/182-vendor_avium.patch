@@ -1,0 +1,221 @@
+diff --git a/config/packages.mk b/config/packages.mk
+index 1d64fe73dd62199b603f7109d2e7f253e1a7b55e..6e44c9e224d8664c27e65647f5fce03a3eb89507 100644
+--- a/config/packages.mk
++++ b/config/packages.mk
+@@ -60,7 +60,8 @@ endif
+ 
+ # App Clone Support
+ PRODUCT_COPY_FILES += \
+-    vendor/avium/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-avium-product.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/sysconfig/preinstalled-packages-platform-avium-product.xml
++    vendor/avium/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-avium-product.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/sysconfig/preinstalled-packages-platform-avium-product.xml \
++    vendor/avium/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-clone.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/sysconfig/preinstalled-packages-platform-clone.xml
+ 
+ # DepthWallpaperHelper
+ PRODUCT_COPY_FILES += \
+diff --git a/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-clone.xml b/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-clone.xml
+new file mode 100644
+index 0000000000000000000000000000000000000000..a429aa309f4b0a04b25d8db20a5920e489584f3a
+--- /dev/null
++++ b/prebuilt/common/etc/sysconfig/preinstalled-packages-platform-clone.xml
+@@ -0,0 +1,201 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Copyright (C) 2026 The Android Open Source Project
++
++     Licensed under the Apache License, Version 2.0 (the "License");
++     you may not use this file except in compliance with the License.
++     You may obtain a copy of the License at
++
++          http://www.apache.org/licenses/LICENSE-2.0
++
++     Unless required by applicable law or agreed to in writing, software
++     distributed under the License is distributed on an "AS IS" BASIS,
++     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++     See the License for the specific language governing permissions and
++     limitations under the License.
++-->
++<!--
++  Explicit system package allowlist for the clone profile
++  (android.os.usertype.profile.CLONE).
++
++  The implicit allowlist (config_userTypePackageWhitelistMode bit 4) is not applied to the clone
++  profile, so it only receives:
++    - packages explicitly allowlisted for it here or in other preinstalled-packages-*.xml files
++      (e.g. "android", SettingsProvider, Telephony/Calendar/Downloads providers, MmsService, MTP);
++    - APEX packages;
++    - overlays whose target package is installable on it.
++  Packages explicitly denylisted for CLONE elsewhere stay denylisted (denylisting always wins), e.g.
++  MediaProvider, DocumentsUI and the Play Store, which the clone profile reaches through the
++  parent via the default cross-profile intent filters.
++
++  Apps the user clones (Settings > Cloned apps) are installed with installExistingPackageAsUser
++  and do not need to be listed.
++
++  IMPORTANT: every package listed here was previously not mentioned in any allowlist and was
++  therefore implicitly installed on all user types. Mentioning a package disables implicit
++  allowlisting for it on every user type, so each entry lists SYSTEM, FULL and PROFILE (which
++  includes CLONE) to keep it on the system user, secondary users, guests, work profiles and
++  private space exactly as before, while adding it to the clone profile.
++
++  Documentation at frameworks/base/data/etc/preinstalled-packages-platform.xml
++-->
++<config>
++    <!-- Contacts and call log: the clone profile redirects queries to the parent's provider,
++         which requires the provider to be installed in the clone profile. -->
++    <install-in-user-type package="com.android.providers.contacts">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <install-in-user-type package="com.android.providers.userdictionary">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++
++    <!-- Runtime permission and role UI for cloned apps. -->
++    <install-in-user-type package="com.android.permissioncontroller">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <!-- Install/uninstall confirmation UI; Settings > Cloned apps uninstalls clones as the
++         clone user. -->
++    <install-in-user-type package="com.android.packageinstaller">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <!-- Chooser / resolver for intents started by cloned apps. -->
++    <install-in-user-type package="com.android.intentresolver">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <install-in-user-type package="com.android.keychain">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <!-- Credential Manager UI (passkeys, Sign in with Google). -->
++    <install-in-user-type package="com.android.credentialmanager">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++
++    <!-- ExtServices (notification assistant, text classifier, resolver ranker). -->
++    <install-in-user-type package="android.ext.services">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.ext.services">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.ext.shared">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++
++    <!-- WebView providers: cloned apps load WebView from their own user, and
++         WebViewUpdateService force-installs the default provider into any user missing it. -->
++    <install-in-user-type package="com.android.webview">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.webview">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++
++    <!-- Keyboard: unless "avium_use_parent_ime" is enabled for the clone profile, cloned apps
++         bind to an IME of the clone user. (AOSP LatinIME is already allowlisted for profiles.) -->
++    <install-in-user-type package="com.google.android.inputmethod.latin">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++
++    <!-- Google Play services (sign-in, push messaging, maps) for cloned apps, including the
++         modules it loads from separate system packages. -->
++    <install-in-user-type package="com.google.android.gms">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.gsf">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.gms.dynamite_cronetdynamite">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.gms.dynamite_dynamiteloader">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.gms.dynamite_dynamitemodulesa">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.gms.dynamite_dynamitemodulesc">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.gms.dynamite_googlecertificates">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.gms.dynamite_mapsdynamite">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.gms.dynamite_measurementdynamite">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.gms.location.history">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.gms.optional_mlkit_barcode_ui">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.gms.optional_vision_barcode">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.gms.policy_ads_fdr_dynamite">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.gms.policy_sidecar_aps">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++    <install-in-user-type package="com.google.android.gms.policy_tflite_dynamite_dynamite">
++        <install-in user-type="SYSTEM" />
++        <install-in user-type="FULL" />
++        <install-in user-type="PROFILE" />
++    </install-in-user-type>
++</config>

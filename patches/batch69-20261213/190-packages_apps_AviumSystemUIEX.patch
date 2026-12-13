@@ -1,0 +1,161 @@
+diff --git a/app/src/main/java/org/avium/systemuiex/service/GestureService.kt b/app/src/main/java/org/avium/systemuiex/service/GestureService.kt
+index 84b0141b581b4cc4376c6fbcacd2169018d73111..3fbd50b0eebacc9615511940e47542a85d311d6f 100644
+--- a/app/src/main/java/org/avium/systemuiex/service/GestureService.kt
++++ b/app/src/main/java/org/avium/systemuiex/service/GestureService.kt
+@@ -32,7 +32,7 @@ import android.os.IBinder
+ import android.provider.Settings
+ import androidx.core.app.NotificationCompat
+ import org.avium.systemuiex.R
+-import org.avium.systemuiex.ui.overlay.OverlayManager
++import org.avium.systemuiex.ui.overlay.EdgeSidebarOverlay
+ import androidx.core.net.toUri
+ 
+ class GestureService : Service() {
+@@ -98,24 +98,16 @@ class GestureService : Service() {
+         }
+ 
+         val isLeft = intent.getBooleanExtra("isLeft", true)
+-        val touchX = intent.getFloatExtra("touchX", intent.getFloatExtra("startX", -1f))
+-        val touchY = intent.getFloatExtra("touchY", intent.getFloatExtra("startY", -1f))
+-
+-        val notification = createNotification()
+-        startForeground(NOTIFICATION_ID, notification)
+-        // Both gesture regions use the same original panel and its duplicate-window guard.
+-        // Remove any legacy shortcut overlay before opening the shared global sidebar.
+-        OverlayManager.hide()
++
++        startForeground(NOTIFICATION_ID, createNotification())
+         try {
+-            startActivity(Intent().setClassName("com.sunshine.freeform",
+-                "com.sunshine.freeform.ui.floating.FloatingActivity")
+-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+-        } catch (e: android.content.ActivityNotFoundException) {
+-            android.util.Log.w("GestureService", "Global sidebar entry unavailable", e)
+-        } catch (e: SecurityException) {
+-            android.util.Log.w("GestureService", "Global sidebar entry denied", e)
++            // Edge holds and corner swipes share the same physical-side menu.
++            EdgeSidebarOverlay.show(this, isLeft)
++        } catch (e: RuntimeException) {
++            android.util.Log.w("GestureService", "Unable to open mini-window menu", e)
++        } finally {
++            stopSelf(startId)
+         }
+-        stopSelf(startId)
+         return START_NOT_STICKY
+     }
+ 
+@@ -150,15 +142,4 @@ class GestureService : Service() {
+     override fun onBind(intent: Intent?): IBinder? {
+         return null
+     }
+-
+-    override fun onDestroy() {
+-        super.onDestroy()
+-        OverlayManager.hide()
+-    }
+-
+-    override fun onTaskRemoved(rootIntent: Intent?) {
+-        super.onTaskRemoved(rootIntent)
+-        OverlayManager.hide()
+-        stopSelf()
+-    }
+-}
+\ No newline at end of file
++}
+diff --git a/app/src/main/java/org/avium/systemuiex/ui/overlay/EdgeSidebarOverlay.kt b/app/src/main/java/org/avium/systemuiex/ui/overlay/EdgeSidebarOverlay.kt
+index f5bb729a47b0c876897a15e821666e99a8db3707..5b2d4c65a44ac8f0e63528b0932814ee87f67b09 100644
+--- a/app/src/main/java/org/avium/systemuiex/ui/overlay/EdgeSidebarOverlay.kt
++++ b/app/src/main/java/org/avium/systemuiex/ui/overlay/EdgeSidebarOverlay.kt
+@@ -11,7 +11,10 @@ import android.content.IntentFilter
+ import android.content.res.Configuration
+ import android.graphics.PixelFormat
+ import android.graphics.drawable.GradientDrawable
++import android.hardware.display.DisplayManager
+ import android.text.TextUtils
++import android.view.ContextThemeWrapper
++import android.view.Display
+ import android.view.Gravity
+ import android.view.MotionEvent
+ import android.view.View
+@@ -35,9 +38,17 @@ object EdgeSidebarOverlay {
+         override fun onReceive(context: Context, intent: Intent) = hide()
+     }
+ 
+-    fun show(context: Context, fromLeft: Boolean) {
++    fun show(source: Context, fromLeft: Boolean) {
+         hide()
+-        val wm = context.getSystemService(WindowManager::class.java)
++        // The foreground service stops immediately. Keep display metrics and views
++        // tied to an overlay window context for the lifetime of the panel.
++        val app = source.applicationContext
++        val display = app.getSystemService(DisplayManager::class.java)
++            .getDisplay(Display.DEFAULT_DISPLAY) ?: return
++        val windowContext = app.createWindowContext(display,
++            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
++        val context = ContextThemeWrapper(windowContext, android.R.style.Theme_DeviceDefault_DayNight)
++        val wm = windowContext.getSystemService(WindowManager::class.java)
+         fun dp(v: Int) = (v * context.resources.displayMetrics.density + .5f).toInt()
+         val dark = (context.resources.configuration.uiMode and
+             Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+@@ -107,9 +118,9 @@ object EdgeSidebarOverlay {
+             x = dp(12)
+             title = "AviumMiniEdgeSidebar"
+         }
+-        owner = context.applicationContext
++        owner = windowContext
+         try {
+-            owner!!.registerReceiver(closeReceiver, IntentFilter().apply {
++            windowContext.registerReceiver(closeReceiver, IntentFilter().apply {
+                 addAction(Intent.ACTION_SCREEN_OFF)
+                 addAction(Intent.ACTION_CONFIGURATION_CHANGED)
+                 addAction(Intent.ACTION_USER_SWITCHED)
+@@ -117,11 +128,11 @@ object EdgeSidebarOverlay {
+                 addAction(Intent.ACTION_PROFILE_INACCESSIBLE)
+                 addAction(Intent.ACTION_PROFILE_REMOVED)
+                 addAction(Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE)
+-            }, Context.RECEIVER_EXPORTED)
++            }, Context.RECEIVER_NOT_EXPORTED)
+             wm.addView(scroll, params)
+             panel = scroll
+             scroll.alpha = 0f
+-            scroll.translationX = dp(if (fromLeft) -16 else 16).toFloat()
++            scroll.translationX = if (fromLeft) -dp(16).toFloat() else dp(16).toFloat()
+             scroll.animate().alpha(1f).translationX(0f).setDuration(140).start()
+         } catch (e: RuntimeException) {
+             android.util.Log.w("MiniEdgeSidebar", "Unable to show sidebar", e)
+diff --git a/app/src/main/res/values-zh-rHK/mini_window_edge_gestures.xml b/app/src/main/res/values-zh-rHK/mini_window_edge_gestures.xml
+index 1bbe41df8f03a88f1e03b93cc9762d0caa0218f9..93fc1a78afc64c19d0d198fe3e753000fbee6c90 100644
+--- a/app/src/main/res/values-zh-rHK/mini_window_edge_gestures.xml
++++ b/app/src/main/res/values-zh-rHK/mini_window_edge_gestures.xml
+@@ -2,6 +2,6 @@
+ <!-- SPDX-License-Identifier: Apache-2.0 -->
+ <resources>
+     <string name="mini_edge_hold_title">側邊內滑停留</string>
+-    <string name="mini_edge_hold_summary">從任一側邊緣向內直滑或斜滑約45°，停留片刻開啟原有全域側邊欄，沿用原應用程式清單及設定；快速滑動仍為返回。預設關閉。</string>
++    <string name="mini_edge_hold_summary">從任一側邊緣向內直滑或斜滑約45°，停留片刻開啟滑入一側的小窗應用程式列；快速滑動仍為返回。預設關閉。</string>
+     <string name="edge_sidebar_more">更多應用程式</string>
+ </resources>
+diff --git a/app/src/main/res/values-zh/mini_window_edge_gestures.xml b/app/src/main/res/values-zh/mini_window_edge_gestures.xml
+index 50b36f238d5c4e4f101e0c6994387d4a72dd7455..ef3353012dc799b60be2a315c67a1e6d506ddeac 100644
+--- a/app/src/main/res/values-zh/mini_window_edge_gestures.xml
++++ b/app/src/main/res/values-zh/mini_window_edge_gestures.xml
+@@ -2,6 +2,6 @@
+ <!-- SPDX-License-Identifier: Apache-2.0 -->
+ <resources>
+     <string name="mini_edge_hold_title">侧边内划悬停</string>
+-    <string name="mini_edge_hold_summary">从任一侧边缘向内直划或斜划约45°，停住片刻打开原有全局侧边栏，沿用原应用列表和设置；快速划动仍为返回。默认关闭。</string>
++    <string name="mini_edge_hold_summary">从任一侧边缘向内直划或斜划约45°，停住片刻打开滑入侧的小窗应用栏；快速划动仍为返回。默认关闭。</string>
+     <string name="edge_sidebar_more">更多应用</string>
+ </resources>
+diff --git a/app/src/main/res/values/mini_window_edge_gestures.xml b/app/src/main/res/values/mini_window_edge_gestures.xml
+index 6cde59e715dbb3b40d021d4259648d0d1ffe0fe6..3685101412bcc86c6204c486aa4b291c88002f8a 100644
+--- a/app/src/main/res/values/mini_window_edge_gestures.xml
++++ b/app/src/main/res/values/mini_window_edge_gestures.xml
+@@ -2,6 +2,6 @@
+ <!-- SPDX-License-Identifier: Apache-2.0 -->
+ <resources>
+     <string name="mini_edge_hold_title">Edge swipe and hold</string>
+-    <string name="mini_edge_hold_summary">Swipe inward from either side, straight or diagonally at about 45 degrees, and pause to open the existing global sidebar with its app list and settings. Quick swipes still go back. Disabled by default.</string>
++    <string name="mini_edge_hold_summary">Swipe inward from either side, straight or diagonally at about 45 degrees, and pause to open the mini-window app bar on that side. Quick swipes still go back. Disabled by default.</string>
+     <string name="edge_sidebar_more">More apps</string>
+ </resources>
